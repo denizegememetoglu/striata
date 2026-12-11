@@ -118,9 +118,15 @@ src/neuro_decision/
     baselines.py           # RF / GBDT / MLP baselines
   benchmark.py             # Side-by-side synthetic benchmark harness
   ablation.py              # Parallel leave-one-out causal ablation
+notebooks/
+  dendrogate_grinsztajn_kaggle.ipynb  # Self-contained Kaggle GPU 23-dataset benchmark (v0.4)
+  dendrogate_v04_ablation_kaggle.ipynb # Parallel Kaggle GPU 8-arm LOO causal ablation (v0.4)
 scripts/
   run_grinsztajn_evren.py  # Resumable OpenML Grinsztajn GPU benchmark runner
+  build_kaggle_notebook.py # Rebuilds & compile()-verifies main Kaggle benchmark notebook
+  build_ablation_notebook.py # Rebuilds & compile()-verifies LOO ablation notebook
 tests/
   test_lca_gradients.py
   test_ple_dendrotropical_gradients.py
+  test_preprocessing_v04.py
 ```
