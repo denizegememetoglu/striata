@@ -47,7 +47,7 @@ Ordered strictly by expected signal-to-noise ratio and low compute budget (runna
 Directly fixes the exact failure mode of v0.1 `SG-LCA` on `axis_noise_trap` by combining the top-ranked formulas from Swarms 1, 2, and 3:
 
 1. **Front-end (Monotone invariance + spectral bias fix):** Empirical quantile transform + Piecewise Linear Embedding $\phi(x)$.
-2. **Inhibitory Support Gate (Distractor defense):** Annealed Go/NoGo feature mask $m = \text{HardConcrete}(\alpha_G - \alpha_N)$ with $\ell_1 / L_0$ penalty, $\tilde{z} = m \odot \phi(x)$.
+2. **Inhibitory Support Gate (Distractor defense + DNOF diversity):** Global annealed Go/NoGo feature mask $g = \sigma(w_g / \tau_g)$ with $\ell_1$ penalty combined with DNOF-inspired member-specific diverse feature gates $d_m \in (0, 2)^d$, $\tilde{z}^{(m)} = (g \odot d_m) \odot \phi(x)$.
 3. **Conjunction + Oblique Polyhedral Core:** Combine low-rank dendritic conjunction channels and a sparse tropical rational margin:
    $$F(x) = \underbrace{\sum_{r=1}^{R} \alpha_r \prod_{i=1}^{k} \sigma\!\left(\frac{u_{ir}^\top \tilde{z} - t_{ir}}{\tau}\right)}_{\text{low-rank oblique/axis conjunctions}} + \underbrace{\tau \log \sum_{a=1}^{K_+} e^{(w_a^+{}^\top \tilde{z} + b_a^+)/\tau} - \tau \log \sum_{b=1}^{K_-} e^{(w_b^-{}^\top \tilde{z} + b_b^-)/\tau}}_{\text{sparse tropical rational margin}}$$
 4. **Variance Control:** TabM-style rank-1 BatchEnsemble modulation across $M \in \{8, 16\}$ parallel heads.

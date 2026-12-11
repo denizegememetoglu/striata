@@ -22,19 +22,28 @@ Full mathematical derivations live in [docs/formulations.md](docs/formulations.m
 3. **Predictive Coding Residual Routing** — unifies GBDT residual boosting with cortical predictive coding by propagating precision-weighted prediction errors.
 4. **Fast Contextual Weights** — local online/in-context weight modulation (delta-rule / Hebbian updates) rather than static inference weights.
 
-## Implemented Prototype
+## Implemented Prototypes
 
-`src/neuro_decision/models/lca_gated.py` implements **SG-LCA (Striatal-Gated Leaky Competing Accumulator)** in pure NumPy:
-- Learnable inhibitory feature gate with sparsity regularization to shut down distractor columns.
-- Sharp oblique evidence projections with temperature-controlled non-smoothness.
-- Multi-step Leaky Competing Accumulator deliberation with lateral inhibition and margin-based early exit.
+- **v0.1 — `StriatalGatedLCA`** ([lca_gated.py](src/neuro_decision/models/lca_gated.py)): Go/NoGo feature gate + sharp oblique projections + top-down predictive-error Leaky Competing Accumulator with margin early exit.
+- **v0.2 — `PLEDendroTropical`** ([ple_dendrotropical.py](src/neuro_decision/models/ple_dendrotropical.py)): Empirical Quantile PLE front-end + global Go/NoGo + DNOF-inspired member-specific diverse feature gates + annealed dendritic sigmoid-product conjunctions + Sparse Tropical Rational Margin + TabM rank-1 BatchEnsemble.
 
 ## Quick Start
 
 ```bash
 PYTHONPATH=src python3 -m neuro_decision.benchmark
 PYTHONPATH=src python3 tests/test_lca_gradients.py
+PYTHONPATH=src python3 tests/test_ple_dendrotropical_gradients.py
 ```
+
+## Synthetic Stress-Test Results (Seed 0, Untuned)
+
+| Dataset | RandomForest | HistGBDT | MLP (ReLU) | SG-LCA (v0.1) | PLE-DendroTrop (v0.2) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `axis_noise_trap` (30 distractors) | 91.67% | **97.50%** | 68.83% | 79.00% | 91.00% |
+| `oblique_xor_noise` (25 distractors) | 69.83% | 78.00% | 57.00% | 78.50% | **82.50%** |
+| `variable_difficulty_3c` (20 distractors) | 85.67% | 92.00% | 88.17% | **97.67%** | 92.50% |
+| `monotone_warped_rules` (exp/sinh/x^3 + 25 distractors) | 89.50% | 92.33% | 71.00% | 80.67% | **93.83%** |
+| **Mean (4 tasks)** | 84.17% | **89.96%** | 71.25% | 83.96% | **89.96%** |
 
 ## Layout
 
@@ -50,9 +59,11 @@ research/
 src/neuro_decision/
   datasets.py              # Stress-test decision tasks (noise traps, oblique manifolds, mixed difficulty)
   models/
-    lca_gated.py           # Striatal-Gated Leaky Competing Accumulator (pure NumPy)
-    baselines.py           # RF / GBDT / MLP baselines (scikit-learn + pure-NumPy fallback)
+    lca_gated.py           # v0.1 Striatal-Gated Leaky Competing Accumulator (pure NumPy)
+    ple_dendrotropical.py  # v0.2 Quantile-PLE + Go/NoGo/DNOF + Dendritic + Tropical + BatchEnsemble
+    baselines.py           # RF / GBDT / MLP baselines
   benchmark.py             # Side-by-side benchmark harness
 tests/
-  test_lca_gradients.py    # Finite-difference BPTT gradient verification
+  test_lca_gradients.py
+  test_ple_dendrotropical_gradients.py
 ```
