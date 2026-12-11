@@ -97,7 +97,9 @@ Flagged drift/leakage tasks are marked with `*`.
 
 ## Takeaways
 
-1. On Unique-17 clean source clusters, `TabM-mini + KRF` (`78.97%`, rank `2.97`), `GateTabM v0.5 + KRF` (`78.95%`, rank `4.06`), `TabM-mini` (`78.93%`), and native early-stopped `CatBoost` (`78.92%`) land in statistical parity (`p_holm = 1.0`), ahead of native `LightGBM` (`78.78%`), native `XGBoost` (`78.74%`), and `RandomForest` (`77.80%`).
-2. `KRFCorrector` improved both neural trunks on Unique-17 without hurting calibration: `GateTabM` gained `+0.11%` accuracy and `-0.0005` calibrated log-loss, and `TabM-mini` gained `+0.04%` accuracy, `-0.0007` log-loss, and dropped mean rank from `3.44` to `2.97` with best overall ECE (`0.0136`).
-3. `GateTabM v0.5` matched `TabM-mini` with 34% fewer parameters (`492k` vs `742k`) and led on geometric and redundant-column tasks (`covertype 337/334` at `85.28%`/`89.45%` with `27/54` zeroed gates, `house_16H`, `MagicTelescope`, `MiniBooNE`). `Bioresponse` recovered from `74.95%` (v0.4) to `77.32%` (`+2.37%`, exploratory post-ablation change).
-4. `TabM-mini` achieved better mean rank (`3.44` vs `4.76`) by edging `GateTabM` on higher-capacity tasks (`jannis`, `Higgs`, `compas`, `pol`), showing that `GateTabM`'s smaller tier-0/1/2 width (`H=128..256, M=12..16`) leaves capacity on the table relative to `TabM-mini` (`H=512, k=32`).
+These replace the first version of this section, which overstated the result. Grinsztajn-23 was the development suite for v0.1 to v0.5, so every number here is in-sample with respect to the design decisions; Run 5 is the out-of-sample test.
+
+1. On Unique-17 accuracy all neural arms and the three native GBDTs lie within `0.25` points of each other (`78.74%` to `78.97%`). No paired comparison involving `GateTabM` is significant (`p_holm >= 0.25`). RandomForest trails by about one point. On All-23, which keeps `electricity` and `eye_movements`, the GBDTs rank first.
+2. KRF raised Unique-17 accuracy by `0.11` points for `GateTabM` and `0.04` for `TabM-mini`. These changes are smaller than the fold-to-fold spread and were not tested. KRF picks its weights on the validation split, so it gets extra selection.
+3. `GateTabM v0.5` ties `TabM-mini` with 34% fewer trunk parameters (`492k` vs `742k`). It is ahead on `covertype` (337/334, `27/54` gates zeroed on 334), `house_16H`, `MagicTelescope` and `MiniBooNE`. `Bioresponse` rose from `74.95%` (v0.4) to `77.32%`, but that change was made on this suite after seeing v0.4 results.
+4. `TabM-mini` has the better mean rank (`3.44` vs `4.76`) and is ahead on higher-capacity tasks (`jannis`, `Higgs`, `compas`, `pol`), which suggests `GateTabM`'s narrower default widths (`H=128..256`, `M=12..16`) cost accuracy there.
