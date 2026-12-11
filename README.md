@@ -104,7 +104,7 @@ notebooks/
   grinsztajn_v05_bossfight_kaggle.ipynb  # Kaggle Run 4 Fair Boss-Fight notebook (v0.5)
   dendrogate_grinsztajn_kaggle.ipynb     # Historical Kaggle Run 3 notebook (v0.4)
   dendrogate_v04_ablation_kaggle.ipynb   # Historical Kaggle 8-arm LOO ablation notebook (v0.4)
-research/                  # Chronological 24-report math, cross-domain, & adversarial audit trail
+research/                  # Chronological 25-report math, cross-domain, & adversarial audit trail
 results/                   # Index (results/README.md) + full Kaggle Runs 1-4 & LOO logs
 tests/                     # Gradient, preprocessor, and statistical inference unit tests
 ```

@@ -56,13 +56,22 @@ def _is_missing_scalar(val: object) -> bool:
 
 
 def _col_to_str_tokens(col: np.ndarray) -> np.ndarray:
+    """Convert any 1D categorical array to pure str tokens without collapsing literal strings.
+
+    Only actual missing values (None, NaN, pd.NA, pd.NaT) map to '__MISSING__'.
+    Literal strings like '', 'nan', 'None', or '__MISSING__' are preserved injectively
+    (Audit 25 P1-6).
+    """
     out = np.empty(len(col), dtype=object)
     for i, v in enumerate(col):
         if _is_missing_scalar(v):
             out[i] = "__MISSING__"
         else:
-            s = str(v).strip()
-            out[i] = "__MISSING__" if s in ("", "nan", "NaN", "None", "<NA>", "NaT") else s
+            s = str(v)
+            if s == "__MISSING__" or s.startswith("__ESC__"):
+                out[i] = "__ESC__" + s
+            else:
+                out[i] = s
     return out
 
 

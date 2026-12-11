@@ -66,20 +66,27 @@ def build_notebook() -> Path:
 
     cell0_md = """# GateTabM v0.5 Fair Boss-Fight Benchmark (Grinsztajn 2022 OpenML Suites 337 & 334)
 
-Self-contained GPU notebook implementing the **hostile-reviewer-proof Fair Boss-Fight Protocol** (`research/24-neon-v05-review.md`):
+Self-contained GPU notebook implementing the **Audit 24 & 25-verified Fair Boss-Fight Protocol**:
 
 ### Protocol Guarantees (Zero Confounds)
-1. **Stratified 20k Row Cap:** Stratified subsampling (`StratifiedShuffleSplit`) instead of unstratified sampling.
-2. **Exact Shared `85/15` Inner Split:** Every model — `CatBoost (Native)`, `LightGBM (Native)`, `XGBoost (Native)`, `RandomForest`, faithful `TabM-mini`, and `GateTabM v0.5` — trains strictly on the **exact same 85% inner rows** and early-stops / calibrates on the **exact same 15% inner val rows**.
+1. **Fail-Fast Preflight:** Verifies CUDA GPU, required libraries (`openml`, `catboost`, `lightgbm`, `xgboost`, `scipy`, `sklearn`, `torch`), and OpenML metadata alignment before running any task.
+2. **Class-Preserving Stratified 20k Row Cap & Shared `85/15` Inner Split:** Every model — `CatBoost (Native)`, `LightGBM (Native)`, `XGBoost (Native)`, `RandomForest`, literature-default `TabM-mini`, and `GateTabM v0.5` — trains strictly on the **exact same 85% inner rows** and early-stops / calibrates on the **exact same 15% inner val rows**, with probability columns explicitly aligned to global `0..C-1`.
 3. **Native-Categorical Early-Stopped GBDTs:** All three GBDTs use native categoricals (`cat_features` / frozen train-only `CategoricalDtype`), `2000` max trees, `100`-round early stopping, and locked `4` CPU threads.
-4. **Faithful Vanilla `TabM-mini` (Gorishniy et al., ICLR 2025):** Receives the **exact same `TargetAwareTypedPreprocessor` + `PLR`** inputs as `GateTabM v0.5` to isolate our architectural deltas cleanly (+ `TabM-mini + KRF` diagnostic control).
-5. **Dual Raw + Temperature-Scaled Calibration:** Every single model logs BOTH raw and 1D val-T-scaled Log-Loss, ECE, and Brier.
-6. **Three Reporting Views + Formal Inference:** All-23, Clean-19, and **Unique-17 Clean Source Clusters** (merging duplicate `covertype` and `default-credit` views) with 10,000-resample paired bootstrap 95% CIs, Wilcoxon + Holm-Bonferroni tests, and Friedman omnibus test.
+4. **Architecture-Level Neural Comparison:** Faithful literature-default `TabM-mini` (Gorishniy et al., ICLR 2025: `k=32, H=512, L=3`) and adaptive-capacity `GateTabM v0.5` share the identical `TargetAwareTypedPreprocessor` recipe, with per-model parameter counts reported explicitly.
+5. **Explicit Validation-Budget Separation:** `GateTabM v0.5 (Trunk)` vs. GBDTs & `TabM-mini` is the strictly equal-validation-budget comparison (early stopping + 7-point 1D temperature only). `GateTabM v0.5 + KRF` and `TabM-mini + KRF` are explicitly labeled as post-hoc KRF-corrected arms (12-point KRF selection grid on `val_in`).
+6. **Apples-to-Apples Timing & NaN-Safe Inference:** `fit_s` and `pred_s` include preprocessing for ALL models (tree and neural); `peak_vram_mb` measures end-to-end fit + predict peak VRAM. Summary reports All-23, Clean-19, Suite-337 Clean-14, and **Unique-17 Clean Source Clusters** with metric-specific finite-cluster bootstrap 95% CIs, Wilcoxon + Holm-Bonferroni, and Friedman tests.
 """
 
-    cell1_setup = """!pip install -q openml
+    cell1_setup = """# Fail-fast GPU & dependency preflight (Audit 25 P0-3 & P1-7)
+import importlib.util
+import subprocess
+import sys
 import warnings
+
 warnings.filterwarnings("ignore", category=UserWarning)
+
+if importlib.util.find_spec("openml") is None:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "openml"])
 
 import gc
 import json
@@ -87,19 +94,31 @@ import time
 from pathlib import Path
 import numpy as np
 import pandas as pd
+import scipy
 import sklearn
 import torch
+import openml
+import catboost
+import lightgbm as lgb
+import xgboost
+
+REQUIRE_CUDA = True
+if REQUIRE_CUDA and not torch.cuda.is_available():
+    raise RuntimeError("CUDA GPU required for Run 4 Fair Boss-Fight, but torch.cuda.is_available() is False.")
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+assert hasattr(catboost, "CatBoostClassifier")
+assert hasattr(lgb, "LGBMClassifier") and hasattr(lgb, "early_stopping")
+assert hasattr(xgboost, "XGBClassifier")
+
 print(f"PyTorch {torch.__version__} | sklearn {sklearn.__version__} | pandas {pd.__version__} | Device: {DEVICE}")
 if DEVICE == "cuda":
-    print("GPU:", torch.cuda.get_device_name(0))
-for _pkg in ("openml", "xgboost", "lightgbm", "catboost", "scipy"):
-    try:
-        _m = __import__(_pkg)
-        print(f"  {_pkg}: {getattr(_m, '__version__', 'installed')}")
-    except Exception as _e:
-        print(f"  {_pkg}: MISSING ({_e})")
+    props = torch.cuda.get_device_properties(0)
+    print(f"GPU: {props.name} ({props.total_memory / 1e9:.1f} GB VRAM)")
+print(
+    f"Libraries OK: openml={openml.__version__} | catboost={catboost.__version__} | "
+    f"lightgbm={lgb.__version__} | xgboost={xgboost.__version__} | scipy={scipy.__version__}"
+)
 """
 
     sep = lambda title: f"\n\n# {'=' * 76}\n# {title}\n# {'=' * 76}\n\n"
@@ -132,6 +151,9 @@ PRIMARY_BASELINES = [
     "TabM-mini",
 ]
 
+# Opt-in synthetic dry-run flag (default False so Run 4 spends 100% GPU quota on real tasks; Audit 25 P0-1)
+RUN_SYNTHETIC_DRY_RUN = False
+
 def _sync_cuda():
     if DEVICE == "cuda" and torch.cuda.is_available():
         torch.cuda.synchronize()
@@ -147,32 +169,49 @@ def _peak_vram_mb():
     return 0.0
 
 def stratified_subsample(X_df, y, max_rows=20000, seed=42):
-    if len(X_df) <= max_rows:
+    n = len(X_df)
+    if n <= max_rows:
         return X_df.reset_index(drop=True), y
-    counts = np.bincount(y)
-    if np.all(counts >= 2):
+    uniq, counts = np.unique(y, return_counts=True)
+    if len(uniq) > max_rows:
+        raise ValueError(f"max_rows={max_rows} smaller than n_classes={len(uniq)}.")
+    if np.all(counts >= 2) and max_rows >= len(uniq):
         sss = StratifiedShuffleSplit(n_splits=1, train_size=max_rows, random_state=seed)
-        sub, _ = next(sss.split(np.zeros(len(X_df)), y))
+        sub, _ = next(sss.split(np.zeros(n), y))
     else:
         rng = np.random.default_rng(seed)
-        sub = rng.choice(len(X_df), size=max_rows, replace=False)
+        must_keep = [int(np.flatnonzero(y == c)[0]) for c in uniq]
+        keep_set = set(must_keep)
+        rest = np.array([i for i in range(n) if i not in keep_set], dtype=np.int64)
+        extra = rng.choice(rest, size=max_rows - len(must_keep), replace=False)
+        sub = np.concatenate([np.array(must_keep, dtype=np.int64), extra])
+        rng.shuffle(sub)
     return X_df.iloc[sub].reset_index(drop=True), y[sub]
 
 def split_inner_val(y_tr, val_fraction=0.15, seed=101):
     n = len(y_tr)
-    counts = np.bincount(y_tr)
-    if np.all(counts >= 2) and int(round(n * val_fraction)) >= len(counts):
+    uniq, counts = np.unique(y_tr, return_counts=True)
+    n_val_target = max(int(round(n * val_fraction)), len(uniq))
+    if np.all(counts >= 2) and n_val_target <= n - len(uniq):
         sss = StratifiedShuffleSplit(n_splits=1, test_size=val_fraction, random_state=seed)
         return next(sss.split(np.zeros(n), y_tr))
     rng = np.random.default_rng(seed)
-    perm = rng.permutation(n)
-    n_val = max(int(round(n * val_fraction)), 20)
-    return perm[n_val:], perm[:n_val]
+    tr_list, val_list = [], []
+    for c in uniq:
+        idx_c = np.flatnonzero(y_tr == c)
+        rng.shuffle(idx_c)
+        if len(idx_c) == 1:
+            tr_list.append(int(idx_c[0]))
+        else:
+            nv = max(1, min(len(idx_c) - 1, int(round(len(idx_c) * val_fraction))))
+            val_list.extend(idx_c[:nv].tolist())
+            tr_list.extend(idx_c[nv:].tolist())
+    return np.array(tr_list, dtype=np.int64), np.array(val_list, dtype=np.int64)
 
 def preprocess_rf_fold(X_tr_df, X_val_df, X_te_df, cat_cols, num_cols):
+    t0 = time.perf_counter()
     X_tr_n = normalize_categorical_df(X_tr_df, cat_cols)
     X_val_n = normalize_categorical_df(X_val_df, cat_cols)
-    X_te_n = normalize_categorical_df(X_te_df, cat_cols)
     transformers = []
     if num_cols:
         transformers.append(("num", SimpleImputer(strategy="median", keep_empty_features=True), num_cols))
@@ -181,28 +220,34 @@ def preprocess_rf_fold(X_tr_df, X_val_df, X_te_df, cat_cols, num_cols):
             ("cat", OneHotEncoder(handle_unknown="ignore", max_categories=32, sparse_output=False), cat_cols)
         )
     ct = ColumnTransformer(transformers, remainder="drop")
-    return (
-        ct.fit_transform(X_tr_n).astype(np.float32),
-        ct.transform(X_val_n).astype(np.float32),
-        ct.transform(X_te_n).astype(np.float32),
-    )
+    X_tr_arr = ct.fit_transform(X_tr_n).astype(np.float32)
+    X_val_arr = ct.transform(X_val_n).astype(np.float32)
+    prep_tr_s = time.perf_counter() - t0
+
+    t1 = time.perf_counter()
+    X_te_n = normalize_categorical_df(X_te_df, cat_cols)
+    X_te_arr = ct.transform(X_te_n).astype(np.float32)
+    prep_te_s = time.perf_counter() - t1
+    return X_tr_arr, X_val_arr, X_te_arr, prep_tr_s, prep_te_s
 
 def run_fair_fold(
     X_tr_in, y_tr_in, X_val_in, y_val_in, X_te_df, y_te,
     cat_cols, num_cols, n_classes, seed=0, n_threads=4, include_tabm_krf=True,
 ):
+    if len(np.unique(y_tr_in)) < n_classes:
+        raise ValueError(f"Inner train split lost class(es): got {len(np.unique(y_tr_in))}/{n_classes}.")
     fold_out = {}
 
-    # 1) CatBoost (Native)
+    # 1) CatBoost (Native; end-to-end prep + fit/pred timing)
     from catboost import CatBoostClassifier
-    X_tr_cb, X_val_cb, X_te_cb = prepare_native_catboost_dfs(X_tr_in, X_val_in, X_te_df, cat_cols)
+    t0 = time.perf_counter()
+    X_tr_cb, X_val_cb, _ = prepare_native_catboost_dfs(X_tr_in, X_val_in, X_val_in.iloc[:0], cat_cols)
     cb = CatBoostClassifier(
         iterations=2000, learning_rate=0.05, depth=6, l2_leaf_reg=3.0,
         loss_function="Logloss" if n_classes == 2 else "MultiClass",
         eval_metric="Logloss" if n_classes == 2 else "MultiClass",
         random_seed=seed, thread_count=n_threads, verbose=0,
     )
-    t0 = time.perf_counter()
     cb.fit(
         X_tr_cb, y_tr_in,
         cat_features=cat_cols if cat_cols else None,
@@ -210,21 +255,32 @@ def run_fair_fold(
         early_stopping_rounds=100, use_best_model=True,
     )
     fit_s = time.perf_counter() - t0
-    p_val_cb = cb.predict_proba(X_val_cb)
+    p_val_cb = align_proba_to_classes(cb.predict_proba(X_val_cb), cb.classes_, n_classes)
+
     t1 = time.perf_counter()
-    p_te_cb = cb.predict_proba(X_te_cb)
+    _, _, X_te_cb = prepare_native_catboost_dfs(X_tr_in.iloc[:0], X_val_in.iloc[:0], X_te_df, cat_cols)
+    p_te_cb = align_proba_to_classes(cb.predict_proba(X_te_cb), cb.classes_, n_classes)
     pred_s = time.perf_counter() - t1
     t_cb = fit_temperature_on_probs(y_val_in, p_val_cb)
     m_cb = evaluate_probabilities(y_te, p_te_cb, temp=t_cb)
-    m_cb.update({"fit_s": float(fit_s), "pred_s": float(pred_s), "peak_vram_mb": 0.0, "best_iter": float(cb.get_best_iteration() or 0)})
+    m_cb.update({
+        "fit_s": float(fit_s), "pred_s": float(pred_s), "peak_vram_mb": 0.0,
+        "best_iter": float(cb.get_best_iteration() or 0), "n_params": float("nan"),
+    })
     fold_out["CatBoost (Native)"] = m_cb
 
     # 2 & 3) LightGBM (Native) & XGBoost (Native)
-    import lightgbm as lgb
     from lightgbm import LGBMClassifier
     from xgboost import XGBClassifier
 
-    X_tr_lgb, X_val_lgb, X_te_lgb = prepare_native_tree_category_dfs(X_tr_in, X_val_in, X_te_df, cat_cols)
+    t_p_tr = time.perf_counter()
+    X_tr_lgb, X_val_lgb, _ = prepare_native_tree_category_dfs(X_tr_in, X_val_in, X_val_in.iloc[:0], cat_cols)
+    prep_tree_tr_s = time.perf_counter() - t_p_tr
+
+    t_p_te = time.perf_counter()
+    _, _, X_te_lgb = prepare_native_tree_category_dfs(X_tr_in, X_val_in.iloc[:0], X_te_df, cat_cols)
+    prep_tree_te_s = time.perf_counter() - t_p_te
+
     lgbm = LGBMClassifier(
         n_estimators=2000, learning_rate=0.05, num_leaves=31, min_child_samples=20,
         subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
@@ -237,14 +293,17 @@ def run_fair_fold(
         categorical_feature=cat_cols if cat_cols else "auto",
         callbacks=[lgb.early_stopping(100, verbose=False)],
     )
-    fit_s = time.perf_counter() - t0
-    p_val_lgb = lgbm.predict_proba(X_val_lgb)
+    fit_s = (time.perf_counter() - t0) + prep_tree_tr_s
+    p_val_lgb = align_proba_to_classes(lgbm.predict_proba(X_val_lgb), lgbm.classes_, n_classes)
     t1 = time.perf_counter()
-    p_te_lgb = lgbm.predict_proba(X_te_lgb)
-    pred_s = time.perf_counter() - t1
+    p_te_lgb = align_proba_to_classes(lgbm.predict_proba(X_te_lgb), lgbm.classes_, n_classes)
+    pred_s = (time.perf_counter() - t1) + prep_tree_te_s
     t_lgb = fit_temperature_on_probs(y_val_in, p_val_lgb)
     m_lgb = evaluate_probabilities(y_te, p_te_lgb, temp=t_lgb)
-    m_lgb.update({"fit_s": float(fit_s), "pred_s": float(pred_s), "peak_vram_mb": 0.0, "best_iter": float(lgbm.best_iteration_ or 2000)})
+    m_lgb.update({
+        "fit_s": float(fit_s), "pred_s": float(pred_s), "peak_vram_mb": 0.0,
+        "best_iter": float(lgbm.best_iteration_ or 2000), "n_params": float("nan"),
+    })
     fold_out["LightGBM (Native)"] = m_lgb
 
     xgb = XGBClassifier(
@@ -257,29 +316,34 @@ def run_fair_fold(
     )
     t0 = time.perf_counter()
     xgb.fit(X_tr_lgb, y_tr_in, eval_set=[(X_val_lgb, y_val_in)], verbose=False)
-    fit_s = time.perf_counter() - t0
-    p_val_xgb = xgb.predict_proba(X_val_lgb)
+    fit_s = (time.perf_counter() - t0) + prep_tree_tr_s
+    p_val_xgb = align_proba_to_classes(xgb.predict_proba(X_val_lgb), xgb.classes_, n_classes)
     t1 = time.perf_counter()
-    p_te_xgb = xgb.predict_proba(X_te_lgb)
-    pred_s = time.perf_counter() - t1
+    p_te_xgb = align_proba_to_classes(xgb.predict_proba(X_te_lgb), xgb.classes_, n_classes)
+    pred_s = (time.perf_counter() - t1) + prep_tree_te_s
     t_xgb = fit_temperature_on_probs(y_val_in, p_val_xgb)
     m_xgb = evaluate_probabilities(y_te, p_te_xgb, temp=t_xgb)
-    m_xgb.update({"fit_s": float(fit_s), "pred_s": float(pred_s), "peak_vram_mb": 0.0, "best_iter": float(getattr(xgb, "best_iteration", 0))})
+    m_xgb.update({
+        "fit_s": float(fit_s), "pred_s": float(pred_s), "peak_vram_mb": 0.0,
+        "best_iter": float(getattr(xgb, "best_iteration", 0)), "n_params": float("nan"),
+    })
     fold_out["XGBoost (Native)"] = m_xgb
 
     # 4) RandomForest historical control
-    X_tr_rf, X_val_rf, X_te_rf = preprocess_rf_fold(X_tr_in, X_val_in, X_te_df, cat_cols, num_cols)
+    X_tr_rf, X_val_rf, X_te_rf, rf_prep_tr_s, rf_prep_te_s = preprocess_rf_fold(
+        X_tr_in, X_val_in, X_te_df, cat_cols, num_cols
+    )
     rf = RandomForestClassifier(n_estimators=300, random_state=seed, n_jobs=n_threads)
     t0 = time.perf_counter()
     rf.fit(X_tr_rf, y_tr_in)
-    fit_s = time.perf_counter() - t0
-    p_val_rf = rf.predict_proba(X_val_rf)
+    fit_s = (time.perf_counter() - t0) + rf_prep_tr_s
+    p_val_rf = align_proba_to_classes(rf.predict_proba(X_val_rf), rf.classes_, n_classes)
     t1 = time.perf_counter()
-    p_te_rf = rf.predict_proba(X_te_rf)
-    pred_s = time.perf_counter() - t1
+    p_te_rf = align_proba_to_classes(rf.predict_proba(X_te_rf), rf.classes_, n_classes)
+    pred_s = (time.perf_counter() - t1) + rf_prep_te_s
     t_rf = fit_temperature_on_probs(y_val_in, p_val_rf)
     m_rf = evaluate_probabilities(y_te, p_te_rf, temp=t_rf)
-    m_rf.update({"fit_s": float(fit_s), "pred_s": float(pred_s), "peak_vram_mb": 0.0})
+    m_rf.update({"fit_s": float(fit_s), "pred_s": float(pred_s), "peak_vram_mb": 0.0, "n_params": float("nan")})
     fold_out["RandomForest"] = m_rf
 
     # 5) Faithful Vanilla TabM-mini (+ optional KRF diagnostic control)
@@ -290,7 +354,6 @@ def run_fair_fold(
     tabm.fit(X_tr_in, y_tr_in, cat_cols=cat_cols, X_val=X_val_in, y_val=y_val_in)
     _sync_cuda()
     fit_s = time.perf_counter() - t0
-    vram_tm = _peak_vram_mb()
 
     val_b_tm = tabm.predict_proba_bundle(X_val_in)
     _sync_cuda()
@@ -298,9 +361,12 @@ def run_fair_fold(
     te_b_tm = tabm.predict_proba_bundle(X_te_df)
     _sync_cuda()
     pred_s = time.perf_counter() - t1
+    vram_tm = _peak_vram_mb()
 
-    t_tm = fit_temperature_on_probs(y_val_in, val_b_tm["trunk_raw"])
-    m_tm = evaluate_probabilities(y_te, te_b_tm["trunk_raw"], temp=t_tm)
+    p_val_tm = align_proba_to_classes(val_b_tm["trunk_raw"], tabm.classes_, n_classes)
+    p_te_tm = align_proba_to_classes(te_b_tm["trunk_raw"], tabm.classes_, n_classes)
+    t_tm = fit_temperature_on_probs(y_val_in, p_val_tm)
+    m_tm = evaluate_probabilities(y_te, p_te_tm, temp=t_tm)
     m_tm.update({
         "fit_s": float(fit_s), "pred_s": float(pred_s), "peak_vram_mb": vram_tm,
         "best_iter": float(tabm.diagnostics_.get("best_epoch", 0)),
@@ -309,9 +375,11 @@ def run_fair_fold(
     fold_out["TabM-mini"] = m_tm
 
     if include_tabm_krf:
+        p_te_tm_kr = align_proba_to_classes(te_b_tm["krf_raw"], tabm.classes_, n_classes)
+        p_te_tm_kc = align_proba_to_classes(te_b_tm["krf_cal"], tabm.classes_, n_classes)
         m_tm_krf = evaluate_probabilities(
-            y_te, te_b_tm["krf_raw"], temp=tabm.best_temp_,
-            probs_cal=te_b_tm["krf_cal"], use_cal_for_preds=True,
+            y_te, p_te_tm_kr, temp=tabm.best_temp_,
+            probs_cal=p_te_tm_kc, use_cal_for_preds=True,
         )
         m_tm_krf.update({
             "fit_s": float(fit_s), "pred_s": float(pred_s), "peak_vram_mb": vram_tm,
@@ -332,7 +400,6 @@ def run_fair_fold(
     gt.fit(X_tr_in, y_tr_in, cat_cols=cat_cols, X_val=X_val_in, y_val=y_val_in)
     _sync_cuda()
     fit_s = time.perf_counter() - t0
-    vram_gt = _peak_vram_mb()
 
     val_b_gt = gt.predict_proba_bundle(X_val_in)
     _sync_cuda()
@@ -340,6 +407,7 @@ def run_fair_fold(
     te_b_gt = gt.predict_proba_bundle(X_te_df)
     _sync_cuda()
     pred_s = time.perf_counter() - t1
+    vram_gt = _peak_vram_mb()
 
     gd = gt.gate_diagnostics_
     kd = gt.krf_diagnostics_
@@ -353,71 +421,106 @@ def run_fair_fold(
         "krf_alpha": float(kd.get("alpha", 0.0)),
     }
 
-    t_gt = fit_temperature_on_probs(y_val_in, val_b_gt["trunk_raw"])
-    m_gt_trunk = evaluate_probabilities(y_te, te_b_gt["trunk_raw"], temp=t_gt)
+    p_val_gt = align_proba_to_classes(val_b_gt["trunk_raw"], gt.classes_, n_classes)
+    p_te_gt = align_proba_to_classes(te_b_gt["trunk_raw"], gt.classes_, n_classes)
+    t_gt = fit_temperature_on_probs(y_val_in, p_val_gt)
+    m_gt_trunk = evaluate_probabilities(y_te, p_te_gt, temp=t_gt)
     m_gt_trunk.update(shared_gt)
     fold_out["GateTabM v0.5 (Trunk)"] = m_gt_trunk
 
+    p_te_gt_kr = align_proba_to_classes(te_b_gt["krf_raw"], gt.classes_, n_classes)
+    p_te_gt_kc = align_proba_to_classes(te_b_gt["krf_cal"], gt.classes_, n_classes)
     m_gt_krf = evaluate_probabilities(
-        y_te, te_b_gt["krf_raw"], temp=gt.best_temp_,
-        probs_cal=te_b_gt["krf_cal"], use_cal_for_preds=True,
+        y_te, p_te_gt_kr, temp=gt.best_temp_,
+        probs_cal=p_te_gt_kc, use_cal_for_preds=True,
     )
     m_gt_krf.update(shared_gt)
     fold_out["GateTabM v0.5 + KRF"] = m_gt_krf
 
     del gt
     gc.collect()
+    missing_models = [m for m in PRIMARY_BASELINES if m not in fold_out]
+    if missing_models:
+        raise RuntimeError(f"Fold missing required primary baselines: {missing_models}")
     return fold_out
 
-print("=== Fair Boss-Fight Synthetic Dry-Run (v0.5) ===")
-for ds in load_all_benchmarks():
-    cols = [f"f{i}" for i in range(ds.X_train.shape[1])]
-    X_tr_all = pd.DataFrame(ds.X_train, columns=cols)
-    X_te_df = pd.DataFrame(ds.X_test, columns=cols)
-    tr_in, val_in = split_inner_val(ds.y_train, val_fraction=0.15, seed=101)
-    res = run_fair_fold(
-        X_tr_all.iloc[tr_in], ds.y_train[tr_in],
-        X_tr_all.iloc[val_in], ds.y_train[val_in],
-        X_te_df, ds.y_test,
-        cat_cols=[], num_cols=cols, n_classes=int(len(np.unique(ds.y_train))), seed=0,
-    )
-    print(f"\\n--- {ds.name} ---")
-    for name, m in res.items():
-        extra = ""
-        if name.startswith("GateTabM"):
-            extra = f"  z={int(m['zero_gates'])}/{int(m['d_eff'])}  ep={int(m['best_iter'])}  s={m['aspect_s']:.2f}  krf={m['krf_alpha']:.2f}"
-        print(f"{name:<23} acc={m['acc']:.2%}  ll_r={m['logloss_raw']:.4f}  ll_c={m['logloss_cal']:.4f}  ece_c={m['ece_cal']:.4f}  fit={m['fit_s']:.2f}s{extra}")
+if RUN_SYNTHETIC_DRY_RUN:
+    print("=== Optional Synthetic Dry-Run (v0.5) ===")
+    for ds in load_all_benchmarks():
+        cols = [f"f{i}" for i in range(ds.X_train.shape[1])]
+        X_tr_all = pd.DataFrame(ds.X_train, columns=cols)
+        X_te_df = pd.DataFrame(ds.X_test, columns=cols)
+        tr_in, val_in = split_inner_val(ds.y_train, val_fraction=0.15, seed=101)
+        res = run_fair_fold(
+            X_tr_all.iloc[tr_in], ds.y_train[tr_in],
+            X_tr_all.iloc[val_in], ds.y_train[val_in],
+            X_te_df, ds.y_test,
+            cat_cols=[], num_cols=cols, n_classes=int(len(np.unique(ds.y_train))), seed=0,
+        )
+        print(f"\\n--- {ds.name} ---")
+        for name, m in res.items():
+            extra = ""
+            if name.startswith("GateTabM"):
+                extra = f"  z={int(m['zero_gates'])}/{int(m['d_eff'])}  ep={int(m['best_iter'])}  s={m['aspect_s']:.2f}  krf={m['krf_alpha']:.2f}"
+            print(f"{name:<23} acc={m['acc']:.2%}  ll_r={m['logloss_raw']:.4f}  ll_c={m['logloss_cal']:.4f}  ece_c={m['ece_cal']:.4f}  fit={m['fit_s']:.2f}s{extra}")
+else:
+    print("Fold runner ready (RUN_SYNTHETIC_DRY_RUN=False -> proceeding straight to OpenML Suites 337 & 334).")
 """
 
     cell5_openml = """# Full 23-Dataset Fair Boss-Fight Benchmark (OpenML Suites 337 & 334)
-import openml
-
 SUITE_IDS = [337, 334]
 N_FOLDS = 3
 MAX_ROWS = 20000
+RESUME_FROM_EXISTING = True
 OUT_PATH = Path("/kaggle/working/grinsztajn_v05_bossfight.jsonl")
-if OUT_PATH.exists():
+
+completed = set()
+records = []
+if RESUME_FROM_EXISTING and OUT_PATH.exists():
+    for line in OUT_PATH.read_text().splitlines():
+        if not line.strip():
+            continue
+        rec = json.loads(line)
+        records.append(rec)
+        completed.add((rec["suite_id"], rec["task_id"]))
+    print(f"Resuming from {len(records)} already-completed tasks in {OUT_PATH}.")
+elif OUT_PATH.exists():
     OUT_PATH.unlink()
 
 t_run_start = time.perf_counter()
-records = []
 for suite_id in SUITE_IDS:
     suite = openml.study.get_suite(suite_id)
     print(f"\\n================ OpenML Suite {suite_id} ({len(suite.tasks)} tasks) ================")
     for idx, task_id in enumerate(suite.tasks, start=1):
+        if (suite_id, task_id) in completed:
+            print(f"[{idx}/{len(suite.tasks)}] task={task_id} already logged, skipping.")
+            continue
+
         task = openml.tasks.get_task(task_id)
         dataset = task.get_dataset()
         X_df, y_ser, cat_mask, attr_names = dataset.get_data(
             target=dataset.default_target_attribute, dataset_format="dataframe"
         )
+        # Explicit OpenML metadata length + column-order verification (Audit 25 P1-5)
+        if not (len(cat_mask) == len(attr_names) == X_df.shape[1]):
+            raise ValueError(
+                f"OpenML metadata mismatch on {dataset.name}: "
+                f"cat_mask={len(cat_mask)}, attr_names={len(attr_names)}, cols={X_df.shape[1]}"
+            )
+        cat_by_name = dict(zip(attr_names, cat_mask))
+        if set(X_df.columns) != set(attr_names):
+            raise ValueError(f"OpenML column names mismatch attr_names on {dataset.name}.")
+        aligned_cat_mask = [bool(cat_by_name[c]) for c in X_df.columns]
+
         y = LabelEncoder().fit_transform(y_ser.to_numpy())
         X_df, y = stratified_subsample(X_df, y, max_rows=MAX_ROWS, seed=42)
+        y = LabelEncoder().fit_transform(y)
 
         clean_cols = [f"f{i}" for i in range(X_df.shape[1])]
         X_df = X_df.copy()
         X_df.columns = clean_cols
-        cat_cols = [c for c, is_cat in zip(clean_cols, cat_mask) if is_cat]
-        num_cols = [c for c, is_cat in zip(clean_cols, cat_mask) if not is_cat]
+        cat_cols = [c for c, is_cat in zip(clean_cols, aligned_cat_mask) if is_cat]
+        num_cols = [c for c, is_cat in zip(clean_cols, aligned_cat_mask) if not is_cat]
         n_classes = int(len(np.unique(y)))
 
         skf = StratifiedKFold(n_splits=N_FOLDS, shuffle=True, random_state=42)
@@ -478,39 +581,42 @@ for suite_id in SUITE_IDS:
 print(f"\\nTotal 23-dataset Fair Boss-Fight wall time: {time.perf_counter() - t_run_start:.1f}s")
 """
 
-    cell6_summary = """# Statistical Summary: All-23, Clean-19, Suite-337 Clean-14, and Unique-17 Clean Source Clusters
+    cell6_summary = """# NaN-Safe Statistical Summary: All-23, Clean-19, Suite-337 Clean-14, and Unique-17 Clean Source Clusters
+def _metric_matrix(recs, metric, model_names, unique_clusters):
+    if unique_clusters:
+        cl = aggregate_unique_clusters(recs, metric, model_names, exclude_flagged=True)
+        keys = sorted(cl.keys())
+        if not keys:
+            return np.empty((0, len(model_names)), dtype=np.float64), 0
+        return np.array([[cl[k][m] for m in model_names] for k in keys], dtype=np.float64), len(keys)
+    mat = np.array(
+        [[float(r["mean_results"][m].get(metric, float("nan"))) for m in model_names] for r in recs],
+        dtype=np.float64,
+    )
+    return mat, len(recs)
+
 def print_view(recs, title, unique_clusters=False):
     if not recs:
         return
     model_names = list(recs[0]["mean_results"].keys())
     print(f"\\n================ {title} ================")
-    if unique_clusters:
-        acc_c = aggregate_unique_clusters(recs, "acc", model_names, exclude_flagged=True)
-        auc_c = aggregate_unique_clusters(recs, "auc", model_names, exclude_flagged=True)
-        llr_c = aggregate_unique_clusters(recs, "logloss_raw", model_names, exclude_flagged=True)
-        llc_c = aggregate_unique_clusters(recs, "logloss_cal", model_names, exclude_flagged=True)
-        ecr_c = aggregate_unique_clusters(recs, "ece_raw", model_names, exclude_flagged=True)
-        ecc_c = aggregate_unique_clusters(recs, "ece_cal", model_names, exclude_flagged=True)
-        brc_c = aggregate_unique_clusters(recs, "brier_cal", model_names, exclude_flagged=True)
-        fit_c = aggregate_unique_clusters(recs, "fit_s", model_names, exclude_flagged=True)
-        prd_c = aggregate_unique_clusters(recs, "pred_s", model_names, exclude_flagged=True)
-        vrm_c = aggregate_unique_clusters(recs, "peak_vram_mb", model_names, exclude_flagged=True)
-        keys = list(acc_c.keys())
-        print(f"Units: {len(keys)} unique clean source clusters")
-        M = lambda d: np.array([[d[k][m] for m in model_names] for k in keys])
-        acc_mat, auc_mat = M(acc_c), M(auc_c)
-        llr_mat, llc_mat = M(llr_c), M(llc_c)
-        ecr_mat, ecc_mat = M(ecr_c), M(ecc_c)
-        brc_mat = M(brc_c)
-        fit_mat, prd_mat, vrm_mat = M(fit_c), M(prd_c), M(vrm_c)
-    else:
-        print(f"Units: {len(recs)} tasks")
-        M = lambda k: np.array([[r["mean_results"][m][k] for m in model_names] for r in recs])
-        acc_mat, auc_mat = M("acc"), M("auc")
-        llr_mat, llc_mat = M("logloss_raw"), M("logloss_cal")
-        ecr_mat, ecc_mat = M("ece_raw"), M("ece_cal")
-        brc_mat = M("brier_cal")
-        fit_mat, prd_mat, vrm_mat = M("fit_s"), M("pred_s"), M("peak_vram_mb")
+    acc_mat, n_acc = _metric_matrix(recs, "acc", model_names, unique_clusters)
+    auc_mat, n_auc = _metric_matrix(recs, "auc", model_names, unique_clusters)
+    llr_mat, _ = _metric_matrix(recs, "logloss_raw", model_names, unique_clusters)
+    llc_mat, _ = _metric_matrix(recs, "logloss_cal", model_names, unique_clusters)
+    ecr_mat, _ = _metric_matrix(recs, "ece_raw", model_names, unique_clusters)
+    ecc_mat, _ = _metric_matrix(recs, "ece_cal", model_names, unique_clusters)
+    brc_mat, _ = _metric_matrix(recs, "brier_cal", model_names, unique_clusters)
+    fit_mat, _ = _metric_matrix(recs, "fit_s", model_names, unique_clusters)
+    prd_mat, _ = _metric_matrix(recs, "pred_s", model_names, unique_clusters)
+    vrm_mat, _ = _metric_matrix(recs, "peak_vram_mb", model_names, unique_clusters)
+    prm_mat, _ = _metric_matrix(recs, "n_params", model_names, unique_clusters)
+
+    unit_lbl = "unique clean source clusters" if unique_clusters else "tasks"
+    print(f"Units: {n_acc} {unit_lbl} (finite AUC units: {n_auc})")
+    if n_acc == 0:
+        print("No finite units available.")
+        return
 
     ranks = np.zeros_like(acc_mat)
     for i in range(acc_mat.shape[0]):
@@ -522,21 +628,27 @@ def print_view(recs, title, unique_clusters=False):
 
     print(
         f"{'Model':<23} {'Acc':>7} {'AUC':>7} {'LL_raw':>7} {'LL_cal':>7} "
-        f"{'ECE_r':>6} {'ECE_c':>6} {'Brier':>6} {'Rank':>5} {'Fit_s':>6} {'Pred':>6} {'VRAM':>6}"
+        f"{'ECE_r':>6} {'ECE_c':>6} {'Brier':>6} {'Rank':>5} {'Fit_s':>6} {'Pred':>6} {'VRAM':>5} {'Params':>7}"
     )
-    for j in np.argsort(-acc_mat.mean(axis=0)):
+    for j in np.argsort(-np.nanmean(acc_mat, axis=0)):
+        auc_v = float(np.nanmean(auc_mat[:, j])) if auc_mat.shape[0] > 0 else float("nan")
+        prm_v = float(np.nanmean(prm_mat[:, j])) if prm_mat.shape[0] > 0 else float("nan")
+        prm_str = f"{prm_v/1e3:>6.0f}k" if np.isfinite(prm_v) else f"{'—':>7}"
         print(
-            f"{model_names[j]:<23} {acc_mat[:, j].mean():>6.2%} {np.nanmean(auc_mat[:, j]):>7.4f} "
-            f"{llr_mat[:, j].mean():>7.4f} {llc_mat[:, j].mean():>7.4f} "
-            f"{ecr_mat[:, j].mean():>6.4f} {ecc_mat[:, j].mean():>6.4f} {brc_mat[:, j].mean():>6.4f} "
-            f"{ranks[:, j].mean():>5.2f} {fit_mat[:, j].mean():>6.2f} {prd_mat[:, j].mean():>6.3f} "
-            f"{vrm_mat[:, j].max():>6.0f}"
+            f"{model_names[j]:<23} {np.nanmean(acc_mat[:, j]):>6.2%} {auc_v:>7.4f} "
+            f"{np.nanmean(llr_mat[:, j]):>7.4f} {np.nanmean(llc_mat[:, j]):>7.4f} "
+            f"{np.nanmean(ecr_mat[:, j]):>6.4f} {np.nanmean(ecc_mat[:, j]):>6.4f} {np.nanmean(brc_mat[:, j]):>6.4f} "
+            f"{ranks[:, j].mean():>5.2f} {np.nanmean(fit_mat[:, j]):>6.2f} {np.nanmean(prd_mat[:, j]):>6.3f} "
+            f"{np.nanmax(vrm_mat[:, j]):>5.0f} {prm_str}"
         )
 
     f_stat, f_p = friedman_rank_test(acc_mat)
     print(f"\\nFriedman omnibus test (Acc): chi2={f_stat:.3f}, p={f_p:.4g}")
 
-    for target in ("GateTabM v0.5 + KRF", "GateTabM v0.5 (Trunk)"):
+    for target, note in (
+        ("GateTabM v0.5 (Trunk)", "equal validation budget: ES + 7-pt temp"),
+        ("GateTabM v0.5 + KRF", "post-hoc KRF arm; compare with TabM-mini + KRF too"),
+    ):
         t_idx = model_names.index(target)
         for metric_name, mat, higher_better in (
             ("Accuracy", acc_mat, True),
@@ -544,18 +656,24 @@ def print_view(recs, title, unique_clusters=False):
             ("LogLoss (Cal)", llc_mat, False),
             ("ECE (Cal)", ecc_mat, False),
         ):
+            if mat.shape[0] == 0:
+                print(f"\\n--- {target} vs Primary Bosses ({metric_name}): unavailable (0 finite units) ---")
+                continue
             bases = {b: mat[:, model_names.index(b)] for b in PRIMARY_BASELINES if b in model_names}
+            if target.endswith("+ KRF") and "TabM-mini + KRF" in model_names:
+                bases["TabM-mini + KRF"] = mat[:, model_names.index("TabM-mini + KRF")]
             tests = wilcoxon_holm_tests(mat[:, t_idx], bases)
-            print(f"\\n--- {target} vs Primary Bosses ({metric_name}) ---")
+            print(f"\\n--- {target} ({note}) — {metric_name} ---")
             for bname, st in tests.items():
-                diff = mat[:, t_idx] - bases[bname]
+                mask = np.isfinite(mat[:, t_idx]) & np.isfinite(bases[bname])
+                diff = mat[mask, t_idx] - bases[bname][mask]
                 if higher_better:
                     w, t, l = int((diff > 0.001).sum()), int((np.abs(diff) <= 0.001).sum()), int((diff < -0.001).sum())
                 else:
                     w, t, l = int((diff < -0.001).sum()), int((np.abs(diff) <= 0.001).sum()), int((diff > 0.001).sum())
                 fmt = "{:+.2%}" if metric_name == "Accuracy" else "{:+.4f}"
                 print(
-                    f"  vs {bname:<18}: {w:2d}W/{t:2d}T/{l:2d}L  "
+                    f"  vs {bname:<18} (n={int(st['n_valid']):2d}): {w:2d}W/{t:2d}T/{l:2d}L  "
                     f"delta={fmt.format(st['mean_delta'])}  "
                     f"95% CI=[{fmt.format(st['ci95_lo'])}, {fmt.format(st['ci95_hi'])}]  "
                     f"p_raw={st['p_raw']:.4f}  p_holm={st['p_holm']:.4f}"

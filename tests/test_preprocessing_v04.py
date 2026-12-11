@@ -237,6 +237,14 @@ def test_v05_binary_cat_compact_and_native_tree_prep() -> None:
     assert lgb_val["low_cat"].iloc[2] == "__MISSING__"  # seen missing sentinel preserved
     assert lgb_tr["num_na"].dtype == np.float32
 
+    # 5) Literal 'nan', 'None', '', '__MISSING__' categories MUST NOT collapse into missing (Audit 25 P1-6)
+    from neuro_decision.models.preprocessing import _col_to_str_tokens
+
+    toks = _col_to_str_tokens(np.array([None, np.nan, pd.NA, "nan", "None", "", "__MISSING__"], dtype=object))
+    assert toks[0] == toks[1] == toks[2] == "__MISSING__"
+    assert len(set(toks[3:].tolist())) == 4
+    assert "__MISSING__" not in set(toks[3:].tolist())
+
 
 if __name__ == "__main__":
     test_tie_aware_midrank_and_linear_tails()

@@ -12,8 +12,10 @@ and full architecture review (`research/24-neon-v05-review.md`):
    - Post-gate GAM skip (`skip_W`) ALWAYS receives `Dropout(dropout)` plus ridge-scaled
      L2 decay `wd * max(1.0, in_dim / (0.08 * n_tr))`.
    - Smooth periodic frequency budget: `n_freq = round(base_n_freq * s^2)`.
-   - Smooth MCP attenuation under low n/d: `mcp_lam_eff = mcp_lam * s` and
-     `g_init_eff = 1.0 - (1.0 - g_init) * s`.
+   - Smooth MCP attenuation under low n/d while staying strictly inside the active MCP
+     region for all s in (0, 1]: `mcp_lam_eff = mcp_lam * s`,
+     `mcp_gamma_eff = mcp_gamma / max(s, 0.25)` (anchoring `flat = gamma * lam`), and
+     `g_init_eff = min(g_init + (0.58 - g_init) * (1 - s), 0.90 * flat)`.
 3. Retained every causally verified winner from v0.4:
    - `TargetAwareTypedPreprocessor` (`PLE_t`, tie-aware RankGauss, OOF TE, fixed 1-col binary cats).
    - AdamW-free Euclidean Proximal-SGD MCP global Go/NoGo feature gate.
@@ -398,6 +400,7 @@ class GateTabMClassifier:
         self.best_temp_: float = 1.0
         self.best_epoch_: int = 0
         self.krf_: KRFCorrector | None = None
+        self.krfs_: list[KRFCorrector | None] = []
         self.gate_diagnostics_: dict[str, float | int] = {}
         self.krf_diagnostics_: dict[str, float] = {}
 
@@ -483,7 +486,10 @@ class GateTabMClassifier:
         )
         aspect_s = float(cap["aspect_s"])
         mcp_lam_eff = float(self.mcp_lam * aspect_s)
-        g_init_eff = float(1.0 - (1.0 - self.g_init) * aspect_s)
+        mcp_gamma_eff = float(self.mcp_gamma / max(aspect_s, 0.25))
+        flat_eff = mcp_gamma_eff * mcp_lam_eff
+        g_init_target = self.g_init + max(0.58 - self.g_init, 0.0) * (1.0 - aspect_s)
+        g_init_eff = float(min(g_init_target, 0.90 * flat_eff)) if flat_eff > 0.0 else float(self.g_init)
 
         t_rg_tr = torch.from_numpy(rg_tr).to(self.device)
         t_ple_tr = torch.from_numpy(ple_tr).to(self.device)
@@ -556,7 +562,7 @@ class GateTabMClassifier:
                 pg["lr"] = base_lr * lr_mult
             eta_g_step = min(
                 gate_lr_epoch_base * lr_mult / float(steps_per_epoch),
-                0.25 * self.mcp_gamma,
+                0.25 * mcp_gamma_eff,
             )
 
             module.train()
@@ -587,7 +593,7 @@ class GateTabMClassifier:
                         else:
                             z_g = module.g_global.clone()
                         _mcp_prox_inplace(
-                            z_g, eta=eta_g_step, lam=mcp_lam_eff, gamma=self.mcp_gamma
+                            z_g, eta=eta_g_step, lam=mcp_lam_eff, gamma=mcp_gamma_eff
                         )
                         module.g_global.copy_(z_g)
                         cum_eta_g += eta_g_step
@@ -631,7 +637,7 @@ class GateTabMClassifier:
                 "d_total": int(len(g_np)),
                 "n_params": int(sum(p.numel() for p in module.parameters())),
                 "n_zero_gates": int(np.sum(g_np <= 1e-6)),
-                "n_flat_gates": int(np.sum(g_np >= mcp_lam_eff * self.mcp_gamma)),
+                "n_flat_gates": int(np.sum(g_np >= flat_eff)),
                 "gate_median": float(np.median(g_np)) if len(g_np) else 0.0,
                 "cum_eta_g_best": float(best_cum_eta_g),
                 "gate_grad_p50": float(np.median(gate_grad_mags)) if gate_grad_mags else 0.0,
@@ -639,6 +645,7 @@ class GateTabMClassifier:
                 "best_epoch": int(best_epoch),
                 "aspect_s": aspect_s,
                 "mcp_lam_eff": mcp_lam_eff,
+                "mcp_gamma_eff": mcp_gamma_eff,
                 "g_init_eff": g_init_eff,
                 "n_freq": int(cap["n_freq"]),
                 "feat_dropout": float(cap["feat_dropout"]),
@@ -674,6 +681,7 @@ class GateTabMClassifier:
         self.best_temp_ = 1.0
         self.best_epoch_ = 0
         self.krf_ = None
+        self.krfs_ = []
         self.gate_diagnostics_ = {}
         self.krf_diagnostics_ = {}
 
@@ -713,13 +721,13 @@ class GateTabMClassifier:
             oof_probs_by_temp: dict[float, np.ndarray] = {
                 t: np.zeros((n, n_classes), dtype=np.float64) for t in DEFAULT_TEMP_GRID
             }
-            oof_z_list: list[tuple[np.ndarray, torch.Tensor]] = []
+            fold_krf_inputs: list[tuple[torch.Tensor, np.ndarray, torch.Tensor, torch.Tensor, np.ndarray]] = []
             diags: list[dict[str, float | int]] = []
 
             for f_i, (tr_idx, va_idx) in enumerate(skf.split(np.zeros(n), y_idx)):
                 X_tr_f = self._subset_rows(X, tr_idx)
                 X_va_f = self._subset_rows(X, va_idx)
-                prep, module, cap, diag, val_logits, z_val, _ = self._fit_single_member(
+                prep, module, cap, diag, val_logits, z_val, z_tr = self._fit_single_member(
                     X_tr_raw=X_tr_f,
                     y_tr_np=y_idx[tr_idx],
                     X_val_raw=X_va_f,
@@ -741,7 +749,9 @@ class GateTabMClassifier:
                         )
                         p_c = p_c / p_c.sum(dim=-1, keepdim=True)
                         oof_probs_by_temp[cand_t][va_idx] = p_c.cpu().numpy()
-                oof_z_list.append((va_idx, z_val.detach()))
+                fold_krf_inputs.append(
+                    (z_tr.detach(), y_idx[tr_idx], z_val.detach(), val_logits.detach(), y_idx[va_idx])
+                )
 
             # Aggregate diagnostics across inner folds
             self.gate_diagnostics_ = {
@@ -768,35 +778,39 @@ class GateTabMClassifier:
                     best_t = cand_t
             self.best_temp_ = float(best_t)
 
-            # Fit KRF strictly on concatenated OOF embeddings/probs if enabled
-            if self.use_krf and n >= 32:
-                # Re-encode full X with ensemble pooled embeddings for query consistency
-                z_full = self._extract_ensemble_embeddings(X)
-                p_oof_cal = (
-                    torch.from_numpy(oof_probs_by_temp[self.best_temp_])
-                    .float()
-                    .to(self.device)
-                )
-                # Use OOF split cleanly: hold out last inner fold as val for KRF hyperparams
-                va_last = oof_z_list[-1][0]
-                tr_mask = np.ones(n, dtype=bool)
-                tr_mask[va_last] = False
-                krf = KRFCorrector(
-                    top_k=self.krf_k,
-                    n_steps=self.krf_steps,
-                    max_bank=self.max_krf_bank,
-                    seed=self.seed,
-                )
-                krf.fit(
-                    z_tr=z_full[tr_mask],
-                    y_tr=t_y_all[tr_mask],
-                    z_val=z_full[va_last],
-                    p_val=p_oof_cal[va_last],
-                    y_val=t_y_all[va_last],
-                    n_classes=n_classes,
-                )
-                self.krf_ = krf
-                self.krf_diagnostics_ = dict(krf.diagnostics_)
+            # Fit per-fold KRF strictly on each fold's own training-disjoint val embeddings (Audit 25 P0-2)
+            self.krfs_ = []
+            if self.use_krf:
+                krf_diags = []
+                for f_i, (z_tr_f, y_tr_f, z_va_f, vl_f, y_va_f) in enumerate(fold_krf_inputs):
+                    if z_tr_f.shape[0] < 32:
+                        self.krfs_.append(None)
+                        continue
+                    with torch.no_grad():
+                        p_va_cal = F.softmax(vl_f / self.best_temp_, dim=-1).mean(dim=0).clamp(1e-7, 1.0)
+                        p_va_cal = p_va_cal / p_va_cal.sum(dim=-1, keepdim=True)
+                    krf_f = KRFCorrector(
+                        top_k=self.krf_k,
+                        n_steps=self.krf_steps,
+                        max_bank=self.max_krf_bank,
+                        seed=self.seed + f_i * 37,
+                    )
+                    krf_f.fit(
+                        z_tr=z_tr_f,
+                        y_tr=torch.from_numpy(y_tr_f).long().to(self.device),
+                        z_val=z_va_f,
+                        p_val=p_va_cal,
+                        y_val=torch.from_numpy(y_va_f).long().to(self.device),
+                        n_classes=n_classes,
+                    )
+                    self.krfs_.append(krf_f)
+                    krf_diags.append(krf_f.diagnostics_)
+                if krf_diags:
+                    self.krf_diagnostics_ = {
+                        k: float(np.mean([d[k] for d in krf_diags])) for k in krf_diags[0]
+                    }
+            else:
+                self.krfs_ = [None] * len(self.modules_)
             return self
 
         # Case 3: Single internal stratified split (default standalone mode)
@@ -894,57 +908,54 @@ class GateTabMClassifier:
                 n_classes=n_classes,
             )
             self.krf_ = krf
+            self.krfs_ = [krf]
             self.krf_diagnostics_ = dict(krf.diagnostics_)
-
-    @torch.no_grad()
-    def _extract_ensemble_embeddings(self, X: object) -> torch.Tensor:
-        z_parts = []
-        for prep, module in zip(self.preps_, self.modules_):
-            rg, ple, comp = prep.transform(X)
-            t_rg = torch.from_numpy(rg).to(self.device)
-            t_ple = torch.from_numpy(ple).to(self.device)
-            t_comp = torch.from_numpy(comp).to(self.device)
-            _, z = self._eval_module(module, t_rg, t_ple, t_comp, bs=2048)
-            z_parts.append(z)
-        if len(z_parts) == 1:
-            return z_parts[0]
-        return F.normalize(torch.cat(z_parts, dim=-1), p=2, dim=-1)
+        else:
+            self.krfs_ = [None] * len(self.modules_)
 
     @torch.no_grad()
     def predict_proba_bundle(self, X: object) -> dict[str, np.ndarray]:
         """Single forward pass returning trunk raw, trunk T-scaled, and +KRF probabilities."""
         p_raw_acc = None
         p_cal_acc = None
-        z_parts = []
+        p_krf_raw_acc = None
+        p_krf_cal_acc = None
         temp = self.best_temp_
+        krfs = self.krfs_ if len(self.krfs_) == len(self.modules_) else [self.krf_] * len(self.modules_)
 
-        for prep, module in zip(self.preps_, self.modules_):
+        for prep, module, krf_m in zip(self.preps_, self.modules_, krfs):
             rg, ple, comp = prep.transform(X)
             t_rg = torch.from_numpy(rg).to(self.device)
             t_ple = torch.from_numpy(ple).to(self.device)
             t_comp = torch.from_numpy(comp).to(self.device)
             logits, z = self._eval_module(module, t_rg, t_ple, t_comp, bs=2048)
 
-            p_r = F.softmax(logits, dim=-1).mean(dim=0)
-            p_c = F.softmax(logits / temp, dim=-1).mean(dim=0)
+            p_r = F.softmax(logits, dim=-1).mean(dim=0).clamp(1e-7, 1.0)
+            p_r = p_r / p_r.sum(dim=-1, keepdim=True)
+            p_c = F.softmax(logits / temp, dim=-1).mean(dim=0).clamp(1e-7, 1.0)
+            p_c = p_c / p_c.sum(dim=-1, keepdim=True)
+
+            if krf_m is not None and krf_m.is_active:
+                pk_r = krf_m.apply(z, p_r)
+                pk_c = krf_m.apply(z, p_c)
+            else:
+                pk_r = p_r
+                pk_c = p_c
+
             p_raw_acc = p_r if p_raw_acc is None else (p_raw_acc + p_r)
             p_cal_acc = p_c if p_cal_acc is None else (p_cal_acc + p_c)
-            z_parts.append(z)
+            p_krf_raw_acc = pk_r if p_krf_raw_acc is None else (p_krf_raw_acc + pk_r)
+            p_krf_cal_acc = pk_c if p_krf_cal_acc is None else (p_krf_cal_acc + pk_c)
 
         n_m = float(len(self.modules_))
         p_trunk_raw = (p_raw_acc / n_m).clamp(1e-7, 1.0)
         p_trunk_raw = p_trunk_raw / p_trunk_raw.sum(dim=-1, keepdim=True)
-
         p_trunk_cal = (p_cal_acc / n_m).clamp(1e-7, 1.0)
         p_trunk_cal = p_trunk_cal / p_trunk_cal.sum(dim=-1, keepdim=True)
-
-        z_q = z_parts[0] if len(z_parts) == 1 else F.normalize(torch.cat(z_parts, dim=-1), p=2, dim=-1)
-        if self.krf_ is not None and self.krf_.is_active:
-            p_krf_raw = self.krf_.apply(z_q, p_trunk_raw)
-            p_krf_cal = self.krf_.apply(z_q, p_trunk_cal)
-        else:
-            p_krf_raw = p_trunk_raw
-            p_krf_cal = p_trunk_cal
+        p_krf_raw = (p_krf_raw_acc / n_m).clamp(1e-7, 1.0)
+        p_krf_raw = p_krf_raw / p_krf_raw.sum(dim=-1, keepdim=True)
+        p_krf_cal = (p_krf_cal_acc / n_m).clamp(1e-7, 1.0)
+        p_krf_cal = p_krf_cal / p_krf_cal.sum(dim=-1, keepdim=True)
 
         return {
             "trunk_raw": p_trunk_raw.cpu().numpy(),

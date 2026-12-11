@@ -24,6 +24,25 @@ def source_cluster_name(dataset_name: str) -> str:
     return name
 
 
+def align_proba_to_classes(
+    probs: np.ndarray,
+    model_classes: np.ndarray | list[int],
+    n_classes: int,
+) -> np.ndarray:
+    """Align any classifier's predict_proba columns onto global classes 0..n_classes-1."""
+    p = np.asarray(probs, dtype=np.float64)
+    if p.ndim == 1:
+        p = np.column_stack([1.0 - p, p])
+    cls = np.asarray(model_classes, dtype=np.int64)
+    if len(cls) == n_classes and np.array_equal(cls, np.arange(n_classes, dtype=np.int64)):
+        return normalize_probs(p)
+    out = np.full((p.shape[0], n_classes), 1e-7, dtype=np.float64)
+    for col_i, c_id in enumerate(cls):
+        if 0 <= c_id < n_classes:
+            out[:, int(c_id)] = p[:, col_i]
+    return normalize_probs(out)
+
+
 def normalize_probs(probs: np.ndarray) -> np.ndarray:
     p = np.asarray(probs, dtype=np.float64)
     p = np.clip(p, 1e-7, 1.0)
@@ -123,7 +142,10 @@ def evaluate_probabilities(
         "brier_cal": brier_score(y_true, p_cal),
     }
     if n_classes == 2:
-        metrics["auc"] = float(roc_auc_score(y_true, p_eval[:, 1]))
+        try:
+            metrics["auc"] = float(roc_auc_score(y_true, p_eval[:, 1]))
+        except ValueError:
+            metrics["auc"] = float("nan")
     else:
         try:
             metrics["auc"] = float(
@@ -174,7 +196,10 @@ def paired_bootstrap_ci(
     seed: int = 42,
 ) -> tuple[float, float, float]:
     """Paired cluster bootstrap mean difference (a - b) and (1 - alpha) percentile CI."""
-    diff = np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64)
+    arr_a = np.asarray(a, dtype=np.float64)
+    arr_b = np.asarray(b, dtype=np.float64)
+    mask = np.isfinite(arr_a) & np.isfinite(arr_b)
+    diff = arr_a[mask] - arr_b[mask]
     n = len(diff)
     if n == 0:
         return float("nan"), float("nan"), float("nan")
@@ -191,18 +216,21 @@ def wilcoxon_holm_tests(
     baselines: dict[str, np.ndarray],
 ) -> dict[str, dict[str, float]]:
     """Two-sided paired Wilcoxon signed-rank tests with Holm-Bonferroni correction."""
+    t_arr = np.asarray(target_scores, dtype=np.float64)
     names = list(baselines.keys())
     raw_p: list[float] = []
+    n_valids: list[int] = []
     for name in names:
-        diff = np.asarray(target_scores, dtype=np.float64) - np.asarray(
-            baselines[name], dtype=np.float64
-        )
-        if np.all(np.abs(diff) < 1e-12):
+        b_arr = np.asarray(baselines[name], dtype=np.float64)
+        mask = np.isfinite(t_arr) & np.isfinite(b_arr)
+        diff = t_arr[mask] - b_arr[mask]
+        n_valids.append(int(mask.sum()))
+        if len(diff) == 0 or np.all(np.abs(diff) < 1e-12):
             raw_p.append(1.0)
         else:
             try:
                 _, p = wilcoxon(diff, alternative="two-sided", zero_method="wilcox")
-                raw_p.append(float(p))
+                raw_p.append(float(p) if np.isfinite(p) else 1.0)
             except ValueError:
                 raw_p.append(1.0)
 
@@ -218,8 +246,9 @@ def wilcoxon_holm_tests(
 
     out: dict[str, dict[str, float]] = {}
     for i, name in enumerate(names):
-        mean_d, ci_lo, ci_hi = paired_bootstrap_ci(target_scores, baselines[name])
+        mean_d, ci_lo, ci_hi = paired_bootstrap_ci(t_arr, baselines[name])
         out[name] = {
+            "n_valid": float(n_valids[i]),
             "mean_delta": mean_d,
             "ci95_lo": ci_lo,
             "ci95_hi": ci_hi,
@@ -230,9 +259,12 @@ def wilcoxon_holm_tests(
 
 
 def friedman_rank_test(score_matrix: np.ndarray) -> tuple[float, float]:
-    """Friedman omnibus test over shape (n_clusters, n_models)."""
+    """Friedman omnibus test over finite rows of shape (n_clusters, n_models)."""
     mat = np.asarray(score_matrix, dtype=np.float64)
-    if mat.shape[0] < 3 or mat.shape[1] < 3:
+    if mat.ndim != 2 or mat.shape[1] < 3:
+        return float("nan"), float("nan")
+    mat = mat[np.all(np.isfinite(mat), axis=1)]
+    if mat.shape[0] < 3:
         return float("nan"), float("nan")
     try:
         stat, p = friedmanchisquare(*[mat[:, j] for j in range(mat.shape[1])])

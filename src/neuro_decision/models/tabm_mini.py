@@ -7,7 +7,8 @@ Designed specifically as an unconfounded SOTA neural baseline on the exact same
 
 Key fidelity points to Gorishniy et al. (ICLR 2025, §3.2):
 1. Single first-layer Rademacher multiplicative adapter `r0 ~ Uniform({-1, +1})` of shape
-   `(k_members, in_dim)` (`k_members = 32` default; NO hidden-layer `(r_l, s_l)` adapters).
+   `(k_members, in_dim)` (`k_members = 32` default; NO hidden-layer `(r_l, s_l)` adapters;
+   always-Rademacher initialization is used intentionally after our custom PLE_t/PLR front end).
 2. Shared `n_layers = 3` MLP trunk (`Linear -> ReLU -> Dropout`, width `hidden_dim = 512`).
 3. Independent per-member linear output heads `(k, H, C)` and `(k, C)`.
 4. Independent per-member cross-entropy loss (never averaging logits before loss).

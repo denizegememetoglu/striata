@@ -6,6 +6,7 @@ import numpy as np
 
 from neuro_decision.eval_utils import (
     aggregate_unique_clusters,
+    align_proba_to_classes,
     apply_temperature_to_probs,
     evaluate_probabilities,
     fit_temperature_on_probs,
@@ -102,8 +103,28 @@ def test_bootstrap_wilcoxon_holm_and_friedman() -> None:
     assert np.isfinite(stat) and p_f < 0.01
 
 
+def test_audit25_class_alignment_and_nan_safety() -> None:
+    # P0-4: noncontiguous/missing model classes aligned to global 0..n_classes-1
+    p_sub = np.array([[0.8, 0.2], [0.1, 0.9]])
+    aligned = align_proba_to_classes(p_sub, np.array([0, 2]), n_classes=3)
+    assert aligned.shape == (2, 3)
+    assert aligned[0, 0] > 0.75 and aligned[0, 1] < 1e-5 and aligned[0, 2] > 0.15
+    assert np.allclose(aligned.sum(axis=1), 1.0)
+
+    # P0-5: NaNs in paired arrays do NOT produce NaN p-values or crash bootstrap/Friedman
+    a_nan = np.array([0.82, np.nan, 0.91, 0.84, 0.78, 0.86, 0.79, 0.88])
+    b_nan = np.array([0.80, 0.75, 0.89, 0.82, 0.76, 0.84, 0.77, 0.86])
+    res = wilcoxon_holm_tests(a_nan, {"B": b_nan})
+    assert int(res["B"]["n_valid"]) == 7
+    assert np.isfinite(res["B"]["p_raw"]) and np.isfinite(res["B"]["ci95_lo"])
+
+    stat, p_f = friedman_rank_test(np.column_stack([a_nan, b_nan, b_nan - 0.01]))
+    assert np.isfinite(stat) and np.isfinite(p_f)
+
+
 if __name__ == "__main__":
     test_temperature_scaling_improves_overconfident_probs()
     test_unique_cluster_aggregation_merges_duplicates()
     test_bootstrap_wilcoxon_holm_and_friedman()
+    test_audit25_class_alignment_and_nan_safety()
     print("ALL eval_utils v0.5 TESTS PASSED!")

@@ -31,9 +31,15 @@ def chunked_topk_cosine(
     chunk_size: int = 1024,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Memory-safe chunked exact top-k cosine similarity on GPU/CPU."""
+    if top_k < 1:
+        raise ValueError(f"top_k must be >= 1, got {top_k}.")
+    if chunk_size < 1:
+        raise ValueError(f"chunk_size must be >= 1, got {chunk_size}.")
     n_q = q.shape[0]
     n_k = k.shape[0]
     k_eff = min(top_k, n_k - 1 if exclude_self else n_k)
+    if k_eff < 1:
+        raise ValueError(f"Insufficient bank size {n_k} for exclude_self={exclude_self}.")
     sims_out = torch.empty((n_q, k_eff), dtype=q.dtype, device=q.device)
     idx_out = torch.empty((n_q, k_eff), dtype=torch.long, device=q.device)
 
@@ -60,6 +66,8 @@ def fit_preconditioned_krf_scores(
     eta: float = 0.5,
 ) -> torch.Tensor:
     """Compute unconstrained preconditioned LOO KRF score matrix C_T."""
+    if not (0.0 < eta <= 1.0):
+        raise ValueError(f"eta must lie in (0, 1] for non-expansive stability, got {eta}.")
     n_bank, n_classes = y_onehot.shape
     w = F.softmax(beta * tr_sim, dim=-1)
 
@@ -97,6 +105,12 @@ class KRFCorrector:
         min_val_gain: float = 3e-4,
         seed: int = 0,
     ) -> None:
+        if top_k < 1:
+            raise ValueError(f"top_k must be >= 1, got {top_k}.")
+        if not (0.0 < eta <= 1.0):
+            raise ValueError(f"eta must lie in (0, 1], got {eta}.")
+        if max_bank < 2:
+            raise ValueError(f"max_bank must be >= 2, got {max_bank}.")
         self.top_k = top_k
         self.n_steps = n_steps
         self.eta = eta
