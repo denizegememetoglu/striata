@@ -27,7 +27,8 @@ Full mathematical derivations live in [docs/formulations.md](docs/formulations.m
 - **v0.1 — `StriatalGatedLCA`** ([lca_gated.py](src/neuro_decision/models/lca_gated.py)): Go/NoGo feature gate + sharp oblique projections + top-down predictive-error Leaky Competing Accumulator with margin early exit.
 - **v0.2 — `PLEDendroTropical`** ([ple_dendrotropical.py](src/neuro_decision/models/ple_dendrotropical.py)): Quantile PLE + Go/NoGo + DNOF diverse gates + dendritic conjunctions + tropical margin + TabM BatchEnsemble (with full ablation flags).
 - **v0.2.1 — `DendroGateNet`** ([ple_dendrotropical.py](src/neuro_decision/models/ple_dendrotropical.py), PyTorch GPU port in [dendrogate_torch.py](src/neuro_decision/models/dendrogate_torch.py)): Ablation-pruned winner — **RankGauss $\Phi^{-1}(u)$ + PLE** front-end + Go/NoGo sparse gate + DNOF per-member diverse gates + dendritic AND-conjunctions + TabM BatchEnsemble + plain linear readout (tropical head dropped).
-- **v0.3 — `DendroGateNetV3Torch`** ([dendrogate_torch.py](src/neuro_decision/models/dendrogate_torch.py)): Typed continuous/binary preprocessor, RankGauss + 16-bin PLE + PLR periodic embeddings, global/conditional/DNOF gates, 3-layer Pre-LN Residual Dendritic-TabM trunk, and parallel ReLU-softmax residual head (audited in [13-v03-ruthless-audit.md](research/13-v03-ruthless-audit.md)).
+- **v0.3 — `DendroGateNetV3Torch`** ([dendrogate_torch.py](src/neuro_decision/models/dendrogate_torch.py)): Typed continuous/binary preprocessor, RankGauss + 16-bin PLE + PLR periodic embeddings, global/conditional/DNOF gates, 3-layer Pre-LN Residual Dendritic-TabM trunk, and parallel ReLU-softmax residual head (audited in [13-v03-ruthless-audit.md](research/13-v03-ruthless-audit.md); Kaggle Run 2 results in [kaggle_v03_grinsztajn_23.md](results/kaggle_v03_grinsztajn_23.md)).
+- **v0.4 — `DendroGateNetV4Torch`** ([dendrogate_v4_torch.py](src/neuro_decision/models/dendrogate_v4_torch.py), [preprocessing.py](src/neuro_decision/models/preprocessing.py)): Target-aware 1D tree `PLE_t` + tie-aware midranks + `log1p` tails + 5-fold OOF categorical target encoding, true Proximal-SGD MCP global gate (AdamW-free, `ctx_in` cut), post-gate additive GAM linear skip, TabM-mini Rademacher diversity, inner-train adaptive capacity tiers, epoch-0 early stopping, and validation-calibrated confidence-gated `Kernel Residual Flow (KRF)` (pre-ship audited in [23-v04-pre-ship-audit.md](research/23-v04-pre-ship-audit.md)).
 
 ## Quick Start
 
@@ -102,12 +103,18 @@ research/
   20-sketches-bloom-logic-ram-nets.md # Quantile-bit DLGN, WiSARD/oblivious LUTs, CountSketch, LBF
   21-speculative-ooo-scheduling-ecc.md # Speculative rollback, GPU compaction break-even, ECOC/LDPC
   22-wave3-4-synthesis.md             # Wave 3 & 4 synthesis -> v0.4 blueprint & tracks A-C
+  23-v04-pre-ship-audit.md            # Pre-ship ruthless audit of v0.4 (P0/P1/P2 fixes applied)
+results/
+  kaggle_v021_grinsztajn_23.md        # Kaggle Run 1 (v0.2.1, 23 datasets)
+  kaggle_v03_grinsztajn_23.md         # Kaggle Run 2 (v0.3, 23 datasets + forensics)
 src/neuro_decision/
   datasets.py              # Stress-test decision tasks (noise traps, oblique manifolds, mixed difficulty)
   models/
     lca_gated.py           # v0.1 Striatal-Gated Leaky Competing Accumulator (pure NumPy)
     ple_dendrotropical.py  # v0.2 & v0.2.1 DendroGateNet (pure NumPy + ablation flags)
-    dendrogate_torch.py    # v0.2.1 & v0.3 PyTorch GPU models for Kaggle
+    preprocessing.py       # v0.4 TargetAwareTypedPreprocessor (PLE_t, midranks, OOF TE)
+    dendrogate_torch.py    # v0.2.1 & v0.3 PyTorch GPU models (re-exports v0.4)
+    dendrogate_v4_torch.py # v0.4 PyTorch GPU model (Prox-SGD MCP, GAM skip, TabM, KRF)
     baselines.py           # RF / GBDT / MLP baselines
   benchmark.py             # Side-by-side synthetic benchmark harness
   ablation.py              # Parallel leave-one-out causal ablation
