@@ -27,6 +27,7 @@ Full mathematical derivations live in [docs/formulations.md](docs/formulations.m
 - **v0.1 — `StriatalGatedLCA`** ([lca_gated.py](src/neuro_decision/models/lca_gated.py)): Go/NoGo feature gate + sharp oblique projections + top-down predictive-error Leaky Competing Accumulator with margin early exit.
 - **v0.2 — `PLEDendroTropical`** ([ple_dendrotropical.py](src/neuro_decision/models/ple_dendrotropical.py)): Quantile PLE + Go/NoGo + DNOF diverse gates + dendritic conjunctions + tropical margin + TabM BatchEnsemble (with full ablation flags).
 - **v0.2.1 — `DendroGateNet`** ([ple_dendrotropical.py](src/neuro_decision/models/ple_dendrotropical.py), PyTorch GPU port in [dendrogate_torch.py](src/neuro_decision/models/dendrogate_torch.py)): Ablation-pruned winner — **RankGauss $\Phi^{-1}(u)$ + PLE** front-end + Go/NoGo sparse gate + DNOF per-member diverse gates + dendritic AND-conjunctions + TabM BatchEnsemble + plain linear readout (tropical head dropped).
+- **v0.3 — `DendroGateNetV3Torch`** ([dendrogate_torch.py](src/neuro_decision/models/dendrogate_torch.py)): Typed continuous/binary preprocessor, RankGauss + 16-bin PLE + PLR periodic embeddings, global/conditional/DNOF gates, 3-layer Pre-LN Residual Dendritic-TabM trunk, and parallel ReLU-softmax residual head (audited in [13-v03-ruthless-audit.md](research/13-v03-ruthless-audit.md)).
 
 ## Quick Start
 
@@ -91,12 +92,22 @@ research/
   10-ruthless-critique-and-v03-blueprints.md # Mathematical audit of v0.2.1 & 3 v0.3 blueprints
   11-frontier-2025-2026-paper-hunt.md # 12 verified 2025-2027 frontier papers (DNOF, DTSemNet, ...)
   12-grand-cross-domain-catalog.md    # Grand 11-agent cross-domain synthesis & next sequence
+  13-v03-ruthless-audit.md            # Pre-run math & code audit of v0.3 + ranked fixes
+  14-cracking-gbdt-strongholds.md     # Target-aware PLE_t, native cat encoding, TabReD leakage audit
+  15-unified-core-decision-operators.md # Kernel Residual Flow (KRF) & unified decision operators
+  16-beyond-static-tabular-decisions.md # FastDendroStream, Costed-Query DendroLCA, GDADB tracks
+  17-paper-positioning-and-protocol.md  # TabArena-26 publication protocol & statistical bars
+  18-cpu-branch-predictors-tage-perceptron.md # TabTAGE & confidence-gated OOF statistical corrector
+  19-cache-hierarchy-tlb-virtual-memory.md # Risk-certified AMAT L1/L2/L3 cache & S3-FIFO/ARC eviction
+  20-sketches-bloom-logic-ram-nets.md # Quantile-bit DLGN, WiSARD/oblivious LUTs, CountSketch, LBF
+  21-speculative-ooo-scheduling-ecc.md # Speculative rollback, GPU compaction break-even, ECOC/LDPC
+  22-wave3-4-synthesis.md             # Wave 3 & 4 synthesis -> v0.4 blueprint & tracks A-C
 src/neuro_decision/
   datasets.py              # Stress-test decision tasks (noise traps, oblique manifolds, mixed difficulty)
   models/
     lca_gated.py           # v0.1 Striatal-Gated Leaky Competing Accumulator (pure NumPy)
     ple_dendrotropical.py  # v0.2 & v0.2.1 DendroGateNet (pure NumPy + ablation flags)
-    dendrogate_torch.py    # v0.2.1 PyTorch GPU port for Evren / Kaggle
+    dendrogate_torch.py    # v0.2.1 & v0.3 PyTorch GPU models for Kaggle
     baselines.py           # RF / GBDT / MLP baselines
   benchmark.py             # Side-by-side synthetic benchmark harness
   ablation.py              # Parallel leave-one-out causal ablation
