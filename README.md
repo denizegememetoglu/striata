@@ -1,6 +1,6 @@
-# neuro-decision
+# striata
 
-Neural decision-making architectures for tabular data, developed through iterative ablation and benchmarking on the Grinsztajn et al. (NeurIPS 2022) OpenML suites and TabArena-v0.1 (NeurIPS 2025).
+Neural decision-making architectures for tabular data (`GateTabM`, Prox-SGD MCP feature gating, and composable Kernel Residual Flow), developed through iterative ablation and benchmarking on the Grinsztajn et al. (NeurIPS 2022) OpenML suites and TabArena-v0.1 (NeurIPS 2025).
 
 ## Overview
 
