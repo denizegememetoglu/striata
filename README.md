@@ -107,6 +107,7 @@ research/
 results/
   kaggle_v021_grinsztajn_23.md        # Kaggle Run 1 (v0.2.1, 23 datasets)
   kaggle_v03_grinsztajn_23.md         # Kaggle Run 2 (v0.3, 23 datasets + forensics)
+  kaggle_v04_grinsztajn_23.md         # Kaggle Run 3 (v0.4, 23 datasets — #1 overall across all metrics!)
 src/neuro_decision/
   datasets.py              # Stress-test decision tasks (noise traps, oblique manifolds, mixed difficulty)
   models/
