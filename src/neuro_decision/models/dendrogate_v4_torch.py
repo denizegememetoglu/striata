@@ -125,10 +125,12 @@ class _DendroTabMBlockV4(nn.Module):
         n_members: int,
         n_layers: int,
         dropout: float = 0.15,
+        use_dendritic: bool = True,
     ) -> None:
         super().__init__()
         self.hidden_dim = hidden_dim
         self.half = hidden_dim // 2
+        self.use_dendritic = use_dendritic
         self.norm = nn.LayerNorm(hidden_dim)
         self.r_m = nn.Parameter(1.0 + torch.randn(n_members, hidden_dim) * 0.08)
         self.W1 = nn.Linear(hidden_dim, hidden_dim, bias=False)
@@ -145,11 +147,15 @@ class _DendroTabMBlockV4(nn.Module):
         x = self.norm(h) * self.r_m.unsqueeze(1)
         u = self.W1(x) + self.b1.unsqueeze(1)
         v = self.W2(x) + self.b2.unsqueeze(1)
-        smooth = F.silu(u[..., : self.half]) * v[..., : self.half]
-        sharp = torch.sigmoid(u[..., self.half :] / tau_c) * torch.sigmoid(
-            v[..., self.half :] / tau_c
-        )
-        gated = self.drop(torch.cat([smooth, sharp], dim=-1) * self.s_m.unsqueeze(1))
+        if self.use_dendritic:
+            smooth = F.silu(u[..., : self.half]) * v[..., : self.half]
+            sharp = torch.sigmoid(u[..., self.half :] / tau_c) * torch.sigmoid(
+                v[..., self.half :] / tau_c
+            )
+            act = torch.cat([smooth, sharp], dim=-1)
+        else:
+            act = F.silu(u) * v
+        gated = self.drop(act * self.s_m.unsqueeze(1))
         delta = self.W_out(gated) + self.b_out.unsqueeze(1)
         return h + delta
 
@@ -169,6 +175,11 @@ class _DendroGateV4Module(nn.Module):
         dropout: float = 0.15,
         g_init: float = 0.45,
         freq_init_std: float = 0.08,
+        use_plr: bool = True,
+        use_mcp_gate: bool = True,
+        use_diversity: bool = True,
+        use_dendritic: bool = True,
+        use_gam_skip: bool = True,
     ) -> None:
         super().__init__()
         self.d_cont = d_cont
@@ -180,11 +191,19 @@ class _DendroGateV4Module(nn.Module):
         self.n_members = n_members
         self.n_classes = n_classes
         self.hidden_dim = hidden_dim
+        self.use_plr = use_plr and (n_freq > 0)
+        self.use_mcp_gate = use_mcp_gate
+        self.use_diversity = use_diversity
+        self.use_dendritic = use_dendritic
+        self.use_gam_skip = use_gam_skip
 
         if d_cont > 0:
-            # Safe low-frequency periodic init (0.08 instead of 0.50 ringing)
-            self.freqs = nn.Parameter(torch.randn(d_cont, n_freq) * freq_init_std)
-            raw_ch = 1 + n_bins + 2 * n_freq
+            if self.use_plr:
+                self.freqs = nn.Parameter(torch.randn(d_cont, n_freq) * freq_init_std)
+                raw_ch = 1 + n_bins + 2 * n_freq
+            else:
+                self.freqs = None
+                raw_ch = 1 + n_bins
             self.feat_W = nn.Parameter(
                 torch.randn(d_cont, raw_ch, feat_emb) * math.sqrt(2.0 / raw_ch)
             )
@@ -194,13 +213,20 @@ class _DendroGateV4Module(nn.Module):
         self.in_dim = in_dim
 
         # 1) Global Go/NoGo gate in [0, 1]^d optimized via coherent Proximal-SGD MCP
-        self.g_global = nn.Parameter(torch.full((self.d_total,), g_init))
-        # 2) DNOF per-member diverse feature gates in (0, 2)
-        self.w_div = nn.Parameter(torch.randn(n_members, self.d_total) * 0.5)
+        if self.use_mcp_gate:
+            self.g_global = nn.Parameter(torch.full((self.d_total,), g_init))
+        else:
+            self.register_buffer("g_global", torch.ones(self.d_total))
 
-        # 3) True TabM-mini Rademacher {-1, +1} first-layer diversity adapter
-        rademacher = torch.randint(0, 2, (n_members, in_dim)).float() * 2.0 - 1.0
-        self.stem_r = nn.Parameter(rademacher)
+        # 2) DNOF per-member diverse feature gates in (0, 2) + TabM Rademacher adapter
+        if self.use_diversity:
+            self.w_div = nn.Parameter(torch.randn(n_members, self.d_total) * 0.5)
+            rademacher = torch.randint(0, 2, (n_members, in_dim)).float() * 2.0 - 1.0
+            self.stem_r = nn.Parameter(rademacher)
+        else:
+            self.w_div = None
+            self.stem_r = None
+
         self.stem_W = nn.Linear(in_dim, hidden_dim, bias=False)
         self.stem_b = nn.Parameter(torch.zeros(n_members, hidden_dim))
         self.stem_s = nn.Parameter(1.0 + torch.randn(n_members, hidden_dim) * 0.1)
@@ -212,6 +238,7 @@ class _DendroGateV4Module(nn.Module):
                     n_members=n_members,
                     n_layers=n_layers,
                     dropout=dropout,
+                    use_dendritic=use_dendritic,
                 )
                 for _ in range(n_layers)
             ]
@@ -220,8 +247,11 @@ class _DendroGateV4Module(nn.Module):
         self.head_W = nn.Linear(hidden_dim, n_classes, bias=False)
         self.head_b = nn.Parameter(torch.zeros(n_members, n_classes))
         # Direct post-gate additive GAM linear skip over PLE_t/RankGauss/PLR embeddings
-        self.skip_W = nn.Linear(in_dim, n_classes, bias=False)
-        nn.init.normal_(self.skip_W.weight, std=0.02 / math.sqrt(max(in_dim, 1)))
+        if self.use_gam_skip:
+            self.skip_W = nn.Linear(in_dim, n_classes, bias=False)
+            nn.init.normal_(self.skip_W.weight, std=0.02 / math.sqrt(max(in_dim, 1)))
+        else:
+            self.skip_W = None
 
     def forward(
         self,
@@ -232,18 +262,24 @@ class _DendroGateV4Module(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         n = x_rg.shape[0]
         g_glob = self.g_global.clamp(0.0, 1.0)  # (d_total,)
-        d_m = 2.0 * torch.sigmoid(self.w_div)  # (M, d_total)
-        G = g_glob.unsqueeze(0) * d_m  # (M, d_total)
+        if self.w_div is not None:
+            d_m = 2.0 * torch.sigmoid(self.w_div)  # (M, d_total)
+            G = g_glob.unsqueeze(0) * d_m  # (M, d_total)
+        else:
+            G = g_glob.unsqueeze(0).expand(self.n_members, -1)
 
         gated_parts: list[torch.Tensor] = []
         if self.d_cont > 0:
-            ang = 2.0 * math.pi * x_rg.unsqueeze(-1) * self.freqs.unsqueeze(0)
-            raw = torch.cat(
-                [x_rg.unsqueeze(-1), x_ple, torch.sin(ang), torch.cos(ang)], dim=-1
-            )  # (N, d_cont, raw_ch)
+            if self.freqs is not None:
+                ang = 2.0 * math.pi * x_rg.unsqueeze(-1) * self.freqs.unsqueeze(0)
+                raw = torch.cat(
+                    [x_rg.unsqueeze(-1), x_ple, torch.sin(ang), torch.cos(ang)], dim=-1
+                )
+            else:
+                raw = torch.cat([x_rg.unsqueeze(-1), x_ple], dim=-1)
             cont_emb = F.silu(
                 torch.einsum("ndc,dce->nde", raw, self.feat_W) + self.feat_b.unsqueeze(0)
-            )  # (N, d_cont, feat_emb)
+            )
             G_cont = G[:, : self.d_cont].view(self.n_members, 1, self.d_cont, 1)
             gated_parts.append(
                 (cont_emb.unsqueeze(0) * G_cont).reshape(
@@ -251,20 +287,22 @@ class _DendroGateV4Module(nn.Module):
                 )
             )
         if self.d_compact > 0:
-            G_comp = G[:, self.d_cont :].unsqueeze(1)  # (M, 1, d_compact)
+            G_comp = G[:, self.d_cont :].unsqueeze(1)
             gated_parts.append(x_compact.unsqueeze(0) * G_comp)
 
         x_gated = torch.cat(gated_parts, dim=-1)  # (M, N, in_dim)
-        # Apply TabM Rademacher input adapter strictly AFTER global gate (zero leakage)
+        x_stem = x_gated * self.stem_r.unsqueeze(1) if self.stem_r is not None else x_gated
         h = (
-            F.silu(self.stem_W(x_gated * self.stem_r.unsqueeze(1)) + self.stem_b.unsqueeze(1))
+            F.silu(self.stem_W(x_stem) + self.stem_b.unsqueeze(1))
             * self.stem_s.unsqueeze(1)
         )
         for blk in self.blocks:
             h = blk(h, tau_c)
 
         h_norm = self.final_norm(h)
-        logits = self.head_W(h_norm) + self.head_b.unsqueeze(1) + self.skip_W(x_gated)
+        logits = self.head_W(h_norm) + self.head_b.unsqueeze(1)
+        if self.skip_W is not None:
+            logits = logits + self.skip_W(x_gated)
         h_pool = F.normalize(h_norm.mean(dim=0), p=2, dim=-1)
         return logits, h_pool
 
@@ -350,6 +388,12 @@ class DendroGateNetV4Torch:
         tau_conj_end: float = 0.25,
         val_fraction: float = 0.15,
         patience: int = 20,
+        use_ple_t: bool = True,
+        use_plr: bool = True,
+        use_mcp_gate: bool = True,
+        use_diversity: bool = True,
+        use_dendritic: bool = True,
+        use_gam_skip: bool = True,
         use_krf: bool = True,
         krf_k: int = 64,
         krf_steps: int = 3,
@@ -366,6 +410,12 @@ class DendroGateNetV4Torch:
         self.tau_conj_end = tau_conj_end
         self.val_fraction = val_fraction
         self.patience = patience
+        self.use_ple_t = use_ple_t
+        self.use_plr = use_plr
+        self.use_mcp_gate = use_mcp_gate
+        self.use_diversity = use_diversity
+        self.use_dendritic = use_dendritic
+        self.use_gam_skip = use_gam_skip
         self.use_krf = use_krf
         self.krf_k = krf_k
         self.krf_steps = krf_steps
@@ -457,7 +507,7 @@ class DendroGateNetV4Torch:
         raw_d = X.shape[1]
         prelim_cap = select_adaptive_capacity(n_tr, raw_d, 0)
         self.prep_ = TargetAwareTypedPreprocessor(
-            n_bins=int(prelim_cap["n_bins"]), seed=self.seed
+            n_bins=int(prelim_cap["n_bins"]), use_ple_t=self.use_ple_t, seed=self.seed
         )
         rg_tr, ple_tr, comp_tr = self.prep_.fit_transform(X_tr_raw, y_tr_np, cat_cols=cat_cols)
 
@@ -493,6 +543,11 @@ class DendroGateNetV4Torch:
             n_freq=int(cap["n_freq"]),
             dropout=float(cap["dropout"]),
             g_init=self.g_init,
+            use_plr=self.use_plr,
+            use_mcp_gate=self.use_mcp_gate,
+            use_diversity=self.use_diversity,
+            use_dendritic=self.use_dendritic,
+            use_gam_skip=self.use_gam_skip,
         ).to(self.device)
 
         # Strictly exclude g_global from AdamW -> true Euclidean Proximal-SGD!
@@ -545,7 +600,7 @@ class DendroGateNetV4Torch:
                 )
 
                 opt.zero_grad(set_to_none=True)
-                if self.module_.g_global.grad is not None:
+                if self.use_mcp_gate and self.module_.g_global.grad is not None:
                     self.module_.g_global.grad = None
                 loss.backward()
 
@@ -553,23 +608,25 @@ class DendroGateNetV4Torch:
                 opt.step()
 
                 # Exact Euclidean Proximal-SGD MCP step on g_global (no AdamW momentum!)
-                with torch.no_grad():
-                    grad_g = self.module_.g_global.grad
-                    if grad_g is not None:
-                        gate_grad_mags.append(float(grad_g.abs().median().item()))
-                        z_g = self.module_.g_global - eta_g_step * grad_g.clamp(-2.0, 2.0)
-                    else:
-                        z_g = self.module_.g_global.clone()
-                    _mcp_prox_inplace(
-                        z_g, eta=eta_g_step, lam=self.mcp_lam, gamma=self.mcp_gamma
-                    )
-                    self.module_.g_global.copy_(z_g)
-                    cum_eta_g += eta_g_step
+                if self.use_mcp_gate:
+                    with torch.no_grad():
+                        grad_g = self.module_.g_global.grad
+                        if grad_g is not None:
+                            gate_grad_mags.append(float(grad_g.abs().median().item()))
+                            z_g = self.module_.g_global - eta_g_step * grad_g.clamp(-2.0, 2.0)
+                        else:
+                            z_g = self.module_.g_global.clone()
+                        _mcp_prox_inplace(
+                            z_g, eta=eta_g_step, lam=self.mcp_lam, gamma=self.mcp_gamma
+                        )
+                        self.module_.g_global.copy_(z_g)
+                        cum_eta_g += eta_g_step
 
-            with torch.no_grad():
-                cur_zero = self.module_.g_global <= 1e-8
-                revivals += int((prev_zero_mask & (~cur_zero)).sum().item())
-                prev_zero_mask = cur_zero
+            if self.use_mcp_gate:
+                with torch.no_grad():
+                    cur_zero = self.module_.g_global <= 1e-8
+                    revivals += int((prev_zero_mask & (~cur_zero)).sum().item())
+                    prev_zero_mask = cur_zero
 
             if use_val and epoch >= min_early_epoch:
                 v_bs = max(bs * 4, 1024)
@@ -750,7 +807,7 @@ class DendroGateNetV4Torch:
         }
 
     @torch.no_grad()
-    def predict_proba(self, X: object) -> np.ndarray:
+    def predict_proba(self, X: object, apply_krf: bool = True) -> np.ndarray:
         self.module_.eval()
         rg, ple, comp = self.prep_.transform(X)
         bs = max(int(self.capacity_.get("batch_size", 256)) * 4, 1024)
@@ -766,7 +823,12 @@ class DendroGateNetV4Torch:
             )
             p_trunk = F.softmax(logits / self.best_temp_, dim=-1).mean(dim=0)
 
-            if self.krf_alpha_ > 0.0 and self.krf_Z_ is not None and self.krf_C_ is not None:
+            if (
+                apply_krf
+                and self.krf_alpha_ > 0.0
+                and self.krf_Z_ is not None
+                and self.krf_C_ is not None
+            ):
                 q_sim, q_idx = _chunked_topk_cosine(
                     z_q, self.krf_Z_, top_k=self.krf_k, exclude_self=False
                 )

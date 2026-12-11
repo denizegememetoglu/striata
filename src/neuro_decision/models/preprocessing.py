@@ -124,12 +124,14 @@ class TargetAwareTypedPreprocessor:
         ohe_max_levels: int = 12,
         te_smoothing: float = 10.0,
         te_folds: int = 5,
+        use_ple_t: bool = True,
         seed: int = 0,
     ) -> None:
         self.n_bins = n_bins
         self.ohe_max_levels = ohe_max_levels
         self.te_smoothing = te_smoothing
         self.te_folds = te_folds
+        self.use_ple_t = use_ple_t
         self.seed = seed
 
         self.is_df_: bool = False
@@ -238,7 +240,7 @@ class TargetAwareTypedPreprocessor:
         max_cuts = min(self.n_bins - 1, len(u_vals) - 1)
         min_leaf = max(16, min(64, len(col) // max(3 * self.n_bins, 1)))
         cuts: list[float] = []
-        if len(col) >= 2 * min_leaf and len(np.unique(y_idx)) >= 2:
+        if self.use_ple_t and len(col) >= 2 * min_leaf and len(np.unique(y_idx)) >= 2:
             tree = DecisionTreeClassifier(
                 max_leaf_nodes=self.n_bins,
                 min_samples_leaf=min_leaf,
