@@ -1,26 +1,21 @@
-# Kaggle GPU Run 1: DendroGateNet v0.2.1 on Grinsztajn (2022) OpenML Suites 337 & 334
+# Run 1 (v0.2.1) on Grinsztajn-23
 
-- **Hardware:** Kaggle Tesla T4 (`GPU T4 x2`), total runtime `1819.2s` (30m 19s)
-- **Protocol:** 3-fold stratified CV, 20,000-row cap, 23 datasets (Suite 337: 16 numerical + Suite 334: 7 mixed)
-
-## Head-to-Head vs. DendroGateNet v0.2.1 (23 Datasets, eps=0.1%)
+Run 1 evaluated DendroGateNet v0.2.1 on 23 Grinsztajn OpenML tasks using a Kaggle T4, 3-fold stratified cross-validation, a 20,000-row cap, and the MLP and tree baselines shown in the tables. The GBDT baselines in this run used one-hot encoding and a fixed number of trees. Run 4 replaced them with native-categorical early-stopped versions, so read the rankings here in that context.
 
 | Baseline | W / T / L (DendroGateNet) | Mean Acc Delta |
 | --- | --- | ---: |
-| MLP (ReLU) | **11W / 4T / 8L** | **+0.29%** |
+| MLP (ReLU) | 11W / 4T / 8L | +0.29% |
 | RandomForest | 5W / 0T / 18L | -1.53% |
 | XGBoost | 5W / 0T / 18L | -1.85% |
 | HistGBDT | 3W / 2T / 18L | -1.91% |
 | CatBoost | 3W / 2T / 18L | -1.96% |
 | LightGBM | 3W / 1T / 19L | -1.97% |
 
-## Per-Dataset Breakdown (3-Fold Mean Test Accuracy)
-
-| Suite | Dataset | Shape | RF | HistGBDT | MLP | **DendroGateNet v0.2.1** | XGBoost | LightGBM | CatBoost | Δ vs CatBoost |
+| Suite | Dataset | Shape | RF | HistGBDT | MLP | DendroGateNet v0.2.1 | XGBoost | LightGBM | CatBoost | Δ vs CatBoost |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 337 | `credit` | 16714×10 | 77.20% | 77.70% | 75.24% | **77.77%** | 77.50% | 77.28% | 77.62% | **+0.15%** |
-| 334 | `compas-two-years` | 4966×11 | 62.55% | 64.46% | 67.30% | **67.72%** | 66.45% | 65.40% | 66.83% | **+0.89%** |
-| 337 | `Diabetes130US` | 20000×7 | 56.02% | 60.34% | 60.76% | **60.64%** | 59.39% | 59.10% | 60.41% | **+0.23%** |
+| 337 | `credit` | 16714×10 | 77.20% | 77.70% | 75.24% | 77.77% | 77.50% | 77.28% | 77.62% | +0.15% |
+| 334 | `compas-two-years` | 4966×11 | 62.55% | 64.46% | 67.30% | 67.72% | 66.45% | 65.40% | 66.83% | +0.89% |
+| 337 | `Diabetes130US` | 20000×7 | 56.02% | 60.34% | 60.76% | 60.64% | 59.39% | 59.10% | 60.41% | +0.23% |
 | 334 | `covertype` | 20000×54 | 85.92% | 85.36% | 83.94% | 83.95% | 83.19% | 84.40% | 83.95% | +0.00% |
 | 337 | `covertype` | 20000×10 | 83.15% | 81.52% | 79.97% | 80.54% | 80.75% | 81.20% | 80.62% | -0.08% |
 | 337 | `default-credit` | 13272×20 | 70.28% | 70.03% | 71.02% | 70.93% | 70.80% | 71.01% | 71.10% | -0.17% |
@@ -42,8 +37,6 @@
 | 337 | `Higgs` | 20000×24 | 70.53% | 71.17% | 67.55% | 65.87% | 71.13% | 71.35% | 71.47% | -5.60% |
 | 337 | `eye_movements` | 7608×20 | 63.38% | 64.39% | 57.64% | 57.64% | 64.42% | 64.83% | 63.35% | -5.71% |
 
-## Forensic Diagnosis (Root Causes of the `-1.96%` Gap)
+## Notes
 
-1. **Capacity / Depth-1 Bottleneck + Convex $\ell_1$ Starvation (`Higgs -5.6%`, `jannis -5.6%`, `albert -3.5%`, `house_16H -2.9%`, `heloc -2.1%`):** Even a plain 2-layer `(128, 128)` ReLU MLP beat v0.2.1 on all 5 of these dense datasets because v0.2.1 has only ONE layer of 64 sharp-annealed sigmoid products AND convex $\ell_1$ gate shrinkage (`gate_l1=0.08`) that starves informative features when most columns carry signal.
-2. **Coarse 8-bin PLE Blurring High-Frequency Thresholds (`eye_movements -5.7%`, `electricity -3.3%`):** Both MLP and v0.2.1 struggled where fine local intervals matter; Gorishniy's learned Periodic + fine PLE (`PLR`, 24-32 bins) directly fixes this.
-3. **Audit 10 Bugs Active During This Run:** Binary OHE dummies were expanded 9× in PLE (`albert`, `covertype`), median imputation stripped NaN missingness flags before reaching `DendroGateNet`, and early-stopping validation was unstratified.
+- Grinsztajn-23 was the development suite for every later version, so these results are in-sample with respect to the design.

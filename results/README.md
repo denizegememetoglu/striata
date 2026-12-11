@@ -1,12 +1,12 @@
-# Benchmark results index
+# Results index
 
-Log of GPU benchmark and ablation runs on the Grinsztajn et al. (NeurIPS 2022) OpenML classification suites (Suite 337: 16 numerical tasks; Suite 334: 7 mixed tasks) and TabArena-v0.1 (NeurIPS 2025).
+Benchmark and ablation reports in the order the runs were made. Runs 1 to 3 compared against one-hot encoded GBDTs with a fixed number of trees. From Run 4 on, the GBDTs use native categorical handling and early stopping on a validation split shared by all models, which made them clearly stronger.
 
-| Run | Model / study | Protocol | All-23 Acc | Clean-19 Acc | Outcome | Report |
-| --- | --- | --- | ---: | ---: | --- | --- |
-| Run 1 | `DendroGateNet` v0.2.1 | OHE baselines (fixed iter) | 75.93% | - | Beat MLP (`+0.88%`) and RF on geometric tasks; trailed GBDTs on high-signal numericals (`Higgs`, `house_16H`) | [kaggle_v021_grinsztajn_23.md](kaggle_v021_grinsztajn_23.md) |
-| Run 2 | `DendroGateNet` v0.3 | OHE baselines (fixed iter) | 74.16% | - | Finished first on `covertype (334)` (`86.03%`); overfit noisy tables due to `min_early_epoch=35`, `freqs std=0.50`, and AdamW+MCP interaction | [kaggle_v03_grinsztajn_23.md](kaggle_v03_grinsztajn_23.md) |
-| Run 3 | `DendroGateNet` v0.4 | OHE baselines (fixed iter) | 78.08% (#1) | 79.07% (#1) | First across Acc, Log-Loss (`0.4235`), ECE (`0.0149`), and Rank (`2.11`); verified exact-zero Prox-SGD MCP sparsity | [kaggle_v04_grinsztajn_23.md](kaggle_v04_grinsztajn_23.md) |
-| Ablation | v0.4 parallel 8-arm LOO | 4 synth + 7 real archetypes | - | - | Cutting `Dendritic AND` to SwiGLU improved real Acc (`+0.19%`) and NLL (`-0.0023`); `DNOF+TabM` (`-0.95%`), `MCP` (`-0.29%` non-HDLSS), `PLE_t` (`-0.13%`), and `KRF` (`-0.09%`) all contributed | [kaggle_v04_loo_ablation.md](kaggle_v04_loo_ablation.md) |
-| Run 4 | `GateTabM` v0.5 (+ KRF) | Fair Boss-Fight (Grinsztajn-23): native ES GBDTs, shared `85/15` split, Vanilla `TabM-mini`, dual raw/cal, Unique-17 cluster CIs | 78.08% | 79.00% (#1) | Clean-19 #1 (`79.00%`, AUC `0.8565`); Unique-17 parity with `TabM-mini + KRF` (`78.95%` vs `78.97%`, 34% fewer params) and ahead of native CatBoost (`78.92%`), LightGBM (`78.78%`), XGBoost (`78.74%`) | [kaggle_v05_grinsztajn_bossfight.md](kaggle_v05_grinsztajn_bossfight.md) |
-| Run 5 | `GateTabM` v0.5 (frozen blind) | Blind out-of-sample (TabArena-26, full rows): zero-tweak frozen code on 26 TabArena-v0.1 tasks (25 zero-overlap), TabArena MNS, Acc, AUC, calibration | - | - | MNS `0.6726` (rank `3.73` vs CB `3.81`, TabM `3.81`); Holm-significant AUC wins vs LightGBM (`p_holm=0.015`) and XGBoost (`p_holm=0.044`); best ECE (`0.0223`); 3.5x fewer params than TabM (`210k` vs `726k`) | [kaggle_v05_tabarena26_blind.md](kaggle_v05_tabarena26_blind.md) |
+| Run | Model | Suite and baselines | Main result | Report |
+| --- | --- | --- | --- | --- |
+| Run 1 | DendroGateNet v0.2.1 | Grinsztajn-23, one-hot fixed-iteration GBDTs | All-23 accuracy 75.93%, 0.88 points above the MLP; GBDTs ahead on Higgs and house_16H | [report](kaggle_v021_grinsztajn_23.md) |
+| Run 2 | DendroGateNet v0.3 | Grinsztajn-23, same baselines | All-23 accuracy 74.16%; best model on covertype (334) at 86.03%, overfitting on noisy tables | [report](kaggle_v03_grinsztajn_23.md) |
+| Run 3 | DendroGateNet v0.4 | Grinsztajn-23, same baselines | All-23 accuracy 78.08% and Clean-19 accuracy 79.07%, the highest means in that run | [report](kaggle_v04_grinsztajn_23.md) |
+| Ablation | v0.4, eight arms | 7 real and 4 synthetic tasks | Replacing dendritic AND units with SwiGLU raised real-task accuracy by 0.19 points and lowered NLL by 0.0023; removing per-member diversity cost 0.95 points | [report](kaggle_v04_loo_ablation.md) |
+| Run 4 | GateTabM v0.5 | Grinsztajn-23, native early-stopped GBDTs, TabM-mini, shared 85/15 split | Unique-17 accuracy 78.95%, against 78.97% for TabM-mini + KRF and 78.92% for CatBoost, with no significant differences; 34% fewer trunk parameters than TabM-mini | [report](kaggle_v05_grinsztajn_bossfight.md) |
+| Run 5 | GateTabM v0.5, frozen | TabArena-26 (25 datasets unseen in development), same baselines | Calibrated MNS 0.6726, tied with TabM-mini; CatBoost 0.6785, not significantly different; 210k against 726k trunk parameters | [report](kaggle_v05_tabarena26_blind.md) |

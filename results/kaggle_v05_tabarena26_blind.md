@@ -1,71 +1,51 @@
-# Kaggle Run 5 results: GateTabM v0.5 blind out-of-sample benchmark (TabArena-26)
+# Run 5 (frozen v0.5 on TabArena-26)
 
-Completed on Kaggle GPU T4 using the exact frozen `GateTabM v0.5` codebase with zero model or hyperparameter edits (`gatetabm-v05-tabarena26-blind`, v1 tasks 1 to 10 + v2 tasks 11 to 26 after adding OpenML date-string parsing for `Marketing_Campaign`). All 26 official TabPFNv2-compatible TabArena-v0.1 classification tasks (Erickson et al., NeurIPS 2025, Table B.2) ran on full rows with natural class prevalence, natural missingness, and full multiclass labels (up to 8 classes).
-
-Twenty-five of the 26 tasks have zero overlap with Grinsztajn-23 (only `heloc` overlaps). Both All-26 and Strictly Blind-25 (excluding `heloc`) are reported below.
-
-## Aggregate leaderboards
-
-Primary TabArena metric is Mean Normalized Score (`MNS`): `2 * ROC-AUC - 1` for binary tasks and `1 - NLL / NLL_prior` for multiclass tasks.
-
-### All 26 TabArena-v0.1 classification tasks
+Run 5 evaluated the frozen v0.5 code on a Kaggle T4 across the 26 TabArena-v0.1 classification tasks, using full rows, natural class prevalence and missingness, and all available classes. Twenty-five tasks had no overlap with Grinsztajn-23. Paired comparisons use 10,000 bootstrap resamples, and the tables report the full suite and the strictly blind subset. Baselines included native CatBoost, LightGBM, XGBoost, and RandomForest. TabM-mini is a reimplementation that uses this repository's preprocessing.
 
 | Model | MNS (raw) | MNS (cal) | Acc | AUC | LL (raw) | LL (cal) | ECE (cal) | Mean rank | Fit (s) | Mean params |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `CatBoost (Native)` | 0.6791 | 0.6785 | 85.86% | 0.8667 | 0.3268 | 0.3274 | 0.0229 | 3.81 | 35.8 | - |
-| `GateTabM v0.5 + KRF` | 0.6729 | 0.6726 | 85.83% | 0.8646 | 0.3330 | 0.3322 | 0.0223 | 3.73 | 4.9 | 210k |
-| `TabM-mini + KRF` | 0.6724 | 0.6726 | 85.71% | 0.8646 | 0.3342 | 0.3325 | 0.0236 | 3.65 | 4.9 | 726k |
-| `TabM-mini` | 0.6718 | 0.6726 | 85.71% | 0.8646 | 0.3351 | 0.3328 | 0.0233 | 3.81 | 4.9 | 726k |
-| `GateTabM v0.5 (Trunk)` | 0.6723 | 0.6721 | 85.79% | 0.8644 | 0.3338 | 0.3331 | 0.0229 | 3.88 | 4.9 | 210k |
-| `XGBoost (Native)` | 0.6656 | 0.6657 | 85.68% | 0.8600 | 0.3327 | 0.3323 | 0.0232 | 5.42 | 0.6 | - |
-| `LightGBM (Native)` | 0.6631 | 0.6625 | 85.75% | 0.8584 | 0.3342 | 0.3343 | 0.0233 | 5.23 | 0.4 | - |
-| `RandomForest` | 0.6390 | 0.6431 | 85.36% | 0.8522 | 0.3652 | 0.3551 | 0.0335 | 6.46 | 1.3 | - |
-
-Friedman omnibus test (`MNS_cal`): $\chi^2 = 34.14$, $p = 1.62 \times 10^{-5}$.
-
-### Strictly Blind-25 (zero Grinsztajn overlap, excluding heloc)
+| CatBoost (Native) | 0.6791 | 0.6785 | 85.86% | 0.8667 | 0.3268 | 0.3274 | 0.0229 | 3.81 | 35.8 | - |
+| GateTabM v0.5 + KRF | 0.6729 | 0.6726 | 85.83% | 0.8646 | 0.3330 | 0.3322 | 0.0223 | 3.73 | 4.9 | 210k |
+| TabM-mini + KRF | 0.6724 | 0.6726 | 85.71% | 0.8646 | 0.3342 | 0.3325 | 0.0236 | 3.65 | 4.9 | 726k |
+| TabM-mini | 0.6718 | 0.6726 | 85.71% | 0.8646 | 0.3351 | 0.3328 | 0.0233 | 3.81 | 4.9 | 726k |
+| GateTabM v0.5 (Trunk) | 0.6723 | 0.6721 | 85.79% | 0.8644 | 0.3338 | 0.3331 | 0.0229 | 3.88 | 4.9 | 210k |
+| XGBoost (Native) | 0.6656 | 0.6657 | 85.68% | 0.8600 | 0.3327 | 0.3323 | 0.0232 | 5.42 | 0.6 | - |
+| LightGBM (Native) | 0.6631 | 0.6625 | 85.75% | 0.8584 | 0.3342 | 0.3343 | 0.0233 | 5.23 | 0.4 | - |
+| RandomForest | 0.6390 | 0.6431 | 85.36% | 0.8522 | 0.3652 | 0.3551 | 0.0335 | 6.46 | 1.3 | - |
 
 | Model | MNS (raw) | MNS (cal) | Acc | AUC | LL (cal) | ECE (cal) | Mean rank | Mean params |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `CatBoost (Native)` | 0.6826 | 0.6820 | 86.41% | 0.8695 | 0.3186 | 0.0232 | 3.84 | - |
-| `TabM-mini` | 0.6751 | 0.6759 | 86.24% | 0.8674 | 0.3241 | 0.0237 | 3.76 | 725k |
-| `TabM-mini + KRF` | 0.6757 | 0.6759 | 86.24% | 0.8674 | 0.3239 | 0.0240 | 3.64 | 725k |
-| `GateTabM v0.5 + KRF` | 0.6761 | 0.6757 | 86.36% | 0.8673 | 0.3236 | 0.0227 | 3.80 | 205k |
-| `GateTabM v0.5 (Trunk)` | 0.6755 | 0.6752 | 86.32% | 0.8671 | 0.3245 | 0.0233 | 4.00 | 205k |
-| `XGBoost (Native)` | 0.6689 | 0.6690 | 86.23% | 0.8627 | 0.3236 | 0.0236 | 5.36 | - |
-| `LightGBM (Native)` | 0.6662 | 0.6656 | 86.29% | 0.8611 | 0.3257 | 0.0238 | 5.20 | - |
-| `RandomForest` | 0.6415 | 0.6457 | 85.89% | 0.8547 | 0.3470 | 0.0341 | 6.40 | - |
-
-### Multiclass subset (6 tasks, 3 to 8 classes)
+| CatBoost (Native) | 0.6826 | 0.6820 | 86.41% | 0.8695 | 0.3186 | 0.0232 | 3.84 | - |
+| TabM-mini | 0.6751 | 0.6759 | 86.24% | 0.8674 | 0.3241 | 0.0237 | 3.76 | 725k |
+| TabM-mini + KRF | 0.6757 | 0.6759 | 86.24% | 0.8674 | 0.3239 | 0.0240 | 3.64 | 725k |
+| GateTabM v0.5 + KRF | 0.6761 | 0.6757 | 86.36% | 0.8673 | 0.3236 | 0.0227 | 3.80 | 205k |
+| GateTabM v0.5 (Trunk) | 0.6755 | 0.6752 | 86.32% | 0.8671 | 0.3245 | 0.0233 | 4.00 | 205k |
+| XGBoost (Native) | 0.6689 | 0.6690 | 86.23% | 0.8627 | 0.3236 | 0.0236 | 5.36 | - |
+| LightGBM (Native) | 0.6662 | 0.6656 | 86.29% | 0.8611 | 0.3257 | 0.0238 | 5.20 | - |
+| RandomForest | 0.6415 | 0.6457 | 85.89% | 0.8547 | 0.3470 | 0.0341 | 6.40 | - |
 
 | Model | MNS (cal) | Acc | AUC | LL (cal) | ECE (cal) | Mean rank | Mean params |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `CatBoost (Native)` | 0.6449 | 88.13% | 0.9414 | 0.3259 | 0.0245 | 2.83 | - |
-| `XGBoost (Native)` | 0.6445 | 88.62% | 0.9398 | 0.3241 | 0.0286 | 3.50 | - |
-| `LightGBM (Native)` | 0.6304 | 88.26% | 0.9330 | 0.3364 | 0.0251 | 3.83 | - |
-| `GateTabM v0.5 + KRF` | 0.6218 | 87.53% | 0.9338 | 0.3478 | 0.0246 | 4.67 | 183k |
-| `GateTabM v0.5 (Trunk)` | 0.6216 | 87.53% | 0.9337 | 0.3480 | 0.0263 | 4.67 | 183k |
-| `TabM-mini` | 0.6165 | 86.88% | 0.9309 | 0.3537 | 0.0309 | 5.33 | 837k |
-| `TabM-mini + KRF` | 0.6145 | 86.83% | 0.9302 | 0.3553 | 0.0320 | 5.33 | 837k |
-| `RandomForest` | 0.6102 | 88.60% | 0.9379 | 0.3561 | 0.0523 | 5.83 | - |
-
-## Paired statistical tests (10,000 bootstrap resamples, Wilcoxon + Holm)
+| CatBoost (Native) | 0.6449 | 88.13% | 0.9414 | 0.3259 | 0.0245 | 2.83 | - |
+| XGBoost (Native) | 0.6445 | 88.62% | 0.9398 | 0.3241 | 0.0286 | 3.50 | - |
+| LightGBM (Native) | 0.6304 | 88.26% | 0.9330 | 0.3364 | 0.0251 | 3.83 | - |
+| GateTabM v0.5 + KRF | 0.6218 | 87.53% | 0.9338 | 0.3478 | 0.0246 | 4.67 | 183k |
+| GateTabM v0.5 (Trunk) | 0.6216 | 87.53% | 0.9337 | 0.3480 | 0.0263 | 4.67 | 183k |
+| TabM-mini | 0.6165 | 86.88% | 0.9309 | 0.3537 | 0.0309 | 5.33 | 837k |
+| TabM-mini + KRF | 0.6145 | 86.83% | 0.9302 | 0.3553 | 0.0320 | 5.33 | 837k |
+| RandomForest | 0.6102 | 88.60% | 0.9379 | 0.3561 | 0.0523 | 5.83 | - |
 
 | Suite | Comparison | Metric | W / T / L | Mean delta | 95% CI | p (raw) | p (Holm) |
 | --- | --- | --- | --- | ---: | --- | ---: | ---: |
-| All-26 | `GateTabM + KRF` vs `LightGBM (Native)` | ROC-AUC | 17W / 5T / 4L | `+0.0062` | `[+0.0010, +0.0110]` | 0.0029 | **0.0147** |
-| All-26 | `GateTabM + KRF` vs `XGBoost (Native)` | ROC-AUC | 16W / 3T / 7L | `+0.0046` | `[-0.0012, +0.0098]` | 0.0110 | **0.0442** |
-| All-26 | `GateTabM (Trunk)` vs `LightGBM (Native)` | ROC-AUC | 17W / 5T / 4L | `+0.0060` | `[+0.0007, +0.0109]` | 0.0094 | **0.0375** |
-| Blind-25 | `GateTabM + KRF` vs `LightGBM (Native)` | ROC-AUC | 16W / 5T / 4L | `+0.0063` | `[+0.0010, +0.0113]` | 0.0046 | **0.0230** |
-| All-26 | `GateTabM + KRF` vs `LightGBM (Native)` | MNS (cal) | 17W / 2T / 7L | `+0.0101` | `[-0.0012, +0.0203]` | 0.0163 | 0.0817 |
-| All-26 | `GateTabM + KRF` vs `XGBoost (Native)` | MNS (cal) | 17W / 3T / 6L | `+0.0068` | `[-0.0073, +0.0186]` | 0.0254 | 0.1014 |
-| All-26 | `GateTabM + KRF` vs `CatBoost (Native)` | MNS (cal) | 12W / 3T / 11L | `-0.0059` | `[-0.0162, +0.0029]` | 0.6348 | 1.0000 |
-| All-26 | `GateTabM + KRF` vs `TabM-mini` | MNS (cal) | 11W / 3T / 12L | `-0.0001` | `[-0.0071, +0.0061]` | 0.8809 | 1.0000 |
-| All-26 | `GateTabM + KRF` vs `TabM-mini` | Acc | 14W / 5T / 7L | `+0.12%` | `[-0.17%, +0.43%]` | 0.2528 | 0.9890 |
-
-## Per-dataset MNS (calibrated) table
-
-Grinsztajn overlap is marked with `*`.
+| All-26 | GateTabM + KRF vs LightGBM (Native) | ROC-AUC | 17W / 5T / 4L | `+0.0062` | `[+0.0010, +0.0110]` | 0.0029 | 0.0147 |
+| All-26 | GateTabM + KRF vs XGBoost (Native) | ROC-AUC | 16W / 3T / 7L | `+0.0046` | `[-0.0012, +0.0098]` | 0.0110 | 0.0442 |
+| All-26 | GateTabM (Trunk) vs LightGBM (Native) | ROC-AUC | 17W / 5T / 4L | `+0.0060` | `[+0.0007, +0.0109]` | 0.0094 | 0.0375 |
+| Blind-25 | GateTabM + KRF vs LightGBM (Native) | ROC-AUC | 16W / 5T / 4L | `+0.0063` | `[+0.0010, +0.0113]` | 0.0046 | 0.0230 |
+| All-26 | GateTabM + KRF vs LightGBM (Native) | MNS (cal) | 17W / 2T / 7L | `+0.0101` | `[-0.0012, +0.0203]` | 0.0163 | 0.0817 |
+| All-26 | GateTabM + KRF vs XGBoost (Native) | MNS (cal) | 17W / 3T / 6L | `+0.0068` | `[-0.0073, +0.0186]` | 0.0254 | 0.1014 |
+| All-26 | GateTabM + KRF vs CatBoost (Native) | MNS (cal) | 12W / 3T / 11L | `-0.0059` | `[-0.0162, +0.0029]` | 0.6348 | 1.0000 |
+| All-26 | GateTabM + KRF vs TabM-mini | MNS (cal) | 11W / 3T / 12L | `-0.0001` | `[-0.0071, +0.0061]` | 0.8809 | 1.0000 |
+| All-26 | GateTabM + KRF vs TabM-mini | Acc | 14W / 5T / 7L | `+0.12%` | `[-0.17%, +0.43%]` | 0.2528 | 0.9890 |
 
 | Dataset | Shape (C, cat) | CB (Nat) | LGB (Nat) | XGB (Nat) | RF | TabM-mini | TabM+KRF | GateTabM Tr | GateTabM+KRF | Zero gates | s(n,d) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -96,13 +76,12 @@ Grinsztajn overlap is marked with `*`.
 | `online_shoppers` | 12330x17 (2, 6) | 0.863 | 0.865 | 0.864 | 0.846 | 0.864 | 0.864 | 0.865 | 0.865 | 42/57 | 1.00 |
 | `in_vehicle_coupon` | 12684x24 (2, 22) | 0.654 | 0.653 | 0.663 | 0.633 | 0.655 | 0.655 | 0.653 | 0.654 | 0/118 | 1.00 |
 
-## Takeaways
+## Notes
 
-These replace the first version of this section, which overstated the result.
-
-1. On the primary metric (calibrated MNS) native CatBoost is highest (`0.6785`). `GateTabM` (+KRF `0.6726`, Trunk `0.6721`) and `TabM-mini` (`0.6726`) tie with each other, and neither differs significantly from CatBoost (`p_holm = 1.0`). The frozen v0.5 defaults held up on 25 unseen datasets but did not beat the strongest baseline.
-2. Against LightGBM and XGBoost, `GateTabM + KRF` has higher calibrated MNS (`+0.0101`, `+0.0068`), but neither difference survives Holm (`p_holm = 0.082`, `0.101`). The ROC-AUC differences do pass Holm (`0.0147`, `0.0442`). AUC is a secondary metric, MNS equals `2*AUC - 1` on the 20 binary tasks, the Holm family here covers only the baselines within one metric, and the bootstrap interval against XGBoost contains zero. `TabM-mini` has the same mean AUC (`0.8646`), so the AUC gap is not specific to `GateTabM`. No significant win is claimed.
-3. `GateTabM` matches `TabM-mini` on MNS with about 3.5x fewer trunk parameters (`210k` vs `726k` on average). Whether a `TabM-mini` of the same size also matches is open and is tested in Run 6. On the six multiclass tasks `GateTabM` is ahead of `TabM-mini` (`0.6218` vs `0.6165`) and behind all three GBDTs.
-4. The MCP gate zeroes more than a quarter of the engineered columns on six datasets (`coil2000_insurance` 68/120, `E-CommereShipping` 19/24, `online_shoppers` 42/57, `Fitness_Club` 11/22, `churn` 10/24, `polish_bankruptcy` 30/113). On these six, `GateTabM (Trunk)` is level with or above `TabM-mini` (mean `+0.009` MNS). The subset was picked after seeing the results and this run has no gate-off control, so the observation is exploratory. Run 6 adds the ablation. `GateTabM` also loses clearly on some datasets, for example `Is-this-a-good-customer` (`0.387` vs `0.452`) and `hazelnut-spread` (`0.942` vs `0.959`).
-5. KRF changed calibrated MNS by `+0.0005` for `GateTabM` and `0.0000` for `TabM-mini`, and lowered `TabM-mini`'s multiclass score. KRF also picks its mixing weights on the validation split that early stopping and calibration already use, which gives it extra selection. We treat it as having no measurable effect.
-6. Mean fit times are not a speed comparison: CatBoost's mean (`35.8 s`) is dominated by `MIC`, the neural models ran on a T4 GPU and the GBDTs on four CPU threads.
+- These notes replace a first version that overstated the result.
+- On the primary metric, calibrated MNS, native CatBoost is highest (`0.6785`). GateTabM + KRF (`0.6726`), GateTabM (Trunk) (`0.6721`), and TabM-mini (`0.6726`) tie with each other. None differs significantly from CatBoost (`p_holm = 1.0`). The frozen v0.5 defaults held up on 25 unseen datasets but did not beat the strongest baseline.
+- GateTabM + KRF has higher calibrated MNS than LightGBM and XGBoost (`+0.0101`, `+0.0068`), but neither difference survives Holm correction (`p_holm = 0.082`, `0.101`). The ROC-AUC differences pass Holm correction (`0.0147`, `0.0442`). AUC is secondary. On the 20 binary tasks, MNS equals `2*AUC - 1`. The Holm family here covers only baselines within one metric. The bootstrap interval against XGBoost contains zero. TabM-mini has the same mean AUC (`0.8646`), so this AUC difference is not specific to GateTabM. No significant win is claimed.
+- GateTabM matches TabM-mini on MNS with about 3.5x fewer trunk parameters (`210k` vs `726k` on average). Whether a TabM-mini of the same size also matches remains open and is tested in Run 6. On the six multiclass tasks, GateTabM is ahead of TabM-mini (`0.6218` vs `0.6165`) and behind all three GBDTs.
+- The MCP gate zeroes more than a quarter of engineered columns on six datasets (`coil2000_insurance` 68/120, `E-CommereShipping` 19/24, `online_shoppers` 42/57, `Fitness_Club` 11/22, `churn` 10/24, `polish_bankruptcy` 30/113). On these six, GateTabM (Trunk) is level with or above TabM-mini (mean `+0.009` MNS). This subset was chosen after seeing the results, and the run has no gate-off control, so the observation is exploratory. Run 6 adds the ablation. GateTabM also loses clearly on some datasets, including `Is-this-a-good-customer` (`0.387` vs `0.452`) and `hazelnut-spread` (`0.942` vs `0.959`).
+- KRF changed calibrated MNS by `+0.0005` for GateTabM and `0.0000` for TabM-mini, and lowered TabM-mini's multiclass score. KRF also selects its mixing weights on the validation split used for early stopping and calibration, which gives it extra selection. We treat it as having no measurable effect.
+- Mean fit times do not measure relative speed: CatBoost's mean (`35.8 s`) is dominated by `MIC`, the neural models ran on a T4 GPU, and the GBDTs ran on four CPU threads.
