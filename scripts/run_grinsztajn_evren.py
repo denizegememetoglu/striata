@@ -100,9 +100,11 @@ def _score_model(
     model.fit(X_tr, y_tr)
     fit_s = time.perf_counter() - t0
     probs = model.predict_proba(X_te)
+    probs = np.clip(probs, 1e-7, 1.0)
+    probs = probs / probs.sum(axis=1, keepdims=True)
     preds = np.argmax(probs, axis=1)
     acc = float(accuracy_score(y_te, preds))
-    ll = float(log_loss(y_te, np.clip(probs, 1e-7, 1.0), labels=np.arange(probs.shape[1])))
+    ll = float(log_loss(y_te, probs, labels=np.arange(probs.shape[1])))
     metrics = {"acc": acc, "logloss": ll, "fit_s": fit_s}
     if probs.shape[1] == 2:
         metrics["auc"] = float(roc_auc_score(y_te, probs[:, 1]))
@@ -110,13 +112,12 @@ def _score_model(
 
 
 def _preprocess_tabular_fold(
-    X_tr_df, X_te_df, cat_cols: list[str], num_cols: list[str]
+    X_tr_df, X_te_df, cat_cols: list[str], num_cols: list[str], keep_num_nans: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
     transformers = []
     if num_cols:
-        transformers.append(
-            ("num", SimpleImputer(strategy="median"), num_cols)
-        )
+        num_step = "passthrough" if keep_num_nans else SimpleImputer(strategy="median")
+        transformers.append(("num", num_step, num_cols))
     if cat_cols:
         transformers.append(
             (
@@ -195,12 +196,18 @@ def run_openml_suites(
 
             agg: dict[str, list[dict[str, float]]] = {}
             for fold, (tr_i, te_i) in enumerate(skf.split(X_df, y)):
-                X_tr, X_te = _preprocess_tabular_fold(
-                    X_df.iloc[tr_i], X_df.iloc[te_i], cat_cols, num_cols
+                X_tr_imp, X_te_imp = _preprocess_tabular_fold(
+                    X_df.iloc[tr_i], X_df.iloc[te_i], cat_cols, num_cols, keep_num_nans=False
+                )
+                X_tr_raw, X_te_raw = _preprocess_tabular_fold(
+                    X_df.iloc[tr_i], X_df.iloc[te_i], cat_cols, num_cols, keep_num_nans=True
                 )
                 y_tr, y_te = y[tr_i], y[te_i]
                 for name, model in _build_models(seed=fold, device=device).items():
-                    agg.setdefault(name, []).append(_score_model(model, X_tr, y_tr, X_te, y_te))
+                    if name == "DendroGateNet":
+                        agg.setdefault(name, []).append(_score_model(model, X_tr_raw, y_tr, X_te_raw, y_te))
+                    else:
+                        agg.setdefault(name, []).append(_score_model(model, X_tr_imp, y_tr, X_te_imp, y_te))
 
             summary = {
                 name: {
