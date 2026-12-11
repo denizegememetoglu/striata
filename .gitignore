@@ -11,3 +11,4 @@ build/
 .DS_Store
 results/*.json
 results/*.csv
+catboost_info/

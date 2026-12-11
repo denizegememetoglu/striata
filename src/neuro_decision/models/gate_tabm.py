@@ -46,6 +46,71 @@ from neuro_decision.models.preprocessing import TargetAwareTypedPreprocessor
 DEFAULT_TEMP_GRID = (0.75, 0.85, 0.92, 1.0, 1.10, 1.25, 1.45)
 
 
+def count_trainable_params(module: nn.Module) -> int:
+    """Count trainable parameters across any neural arm (requires_grad + active g_global, no double-count)."""
+    seen: set[int] = set()
+    total = 0
+    for p in module.parameters():
+        if p.requires_grad and id(p) not in seen:
+            seen.add(id(p))
+            total += int(p.numel())
+    g = getattr(module, "g_global", None)
+    if (
+        isinstance(g, torch.Tensor)
+        and bool(getattr(module, "use_mcp_gate", False))
+        and id(g) not in seen
+    ):
+        seen.add(id(g))
+        total += int(g.numel())
+    return total
+
+
+def build_gate_provenance(
+    prep: TargetAwareTypedPreprocessor,
+    module: "_GateTabMModule",
+) -> dict[str, object]:
+    """Gate-to-raw-feature provenance diagnostics; never raises (diagnostics must not abort a fit)."""
+    try:
+        return _build_gate_provenance_impl(prep, module)
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _build_gate_provenance_impl(
+    prep: TargetAwareTypedPreprocessor,
+    module: "_GateTabMModule",
+) -> dict[str, object]:
+    """Compute exact gate-to-raw-feature provenance diagnostics for a fitted GateTabM module."""
+    with torch.no_grad():
+        g_np = module.g_global.detach().clamp(0.0, 1.0).cpu().numpy()
+    d_total = int(len(g_np))
+    eng_to_raw = [int(i) for i in prep.gated_col_to_raw_idx_]
+    if len(eng_to_raw) != d_total:
+        raise ValueError(
+            f"Gate provenance mismatch: len(gated_col_to_raw_idx_)={len(eng_to_raw)} != d_total={d_total}"
+        )
+    zero_mask = g_np == 0.0
+    zero_eng_indices = [int(i) for i in np.flatnonzero(zero_mask)]
+    n_raw = int(prep.n_raw_features_)
+    raw_to_eng: dict[int, list[int]] = {r: [] for r in range(n_raw)}
+    for eng_i, raw_i in enumerate(eng_to_raw):
+        raw_to_eng.setdefault(raw_i, []).append(eng_i)
+    fully_zeroed_raw = [
+        int(r)
+        for r in range(n_raw)
+        if raw_to_eng[r] and all(bool(zero_mask[e]) for e in raw_to_eng[r])
+    ]
+    return {
+        "n_gated_cols": d_total,
+        "n_exact_zero_gates": len(zero_eng_indices),
+        "zero_gate_col_indices": zero_eng_indices,
+        "eng_col_to_raw_idx": eng_to_raw,
+        "n_raw_features": n_raw,
+        "n_raw_features_fully_zeroed": len(fully_zeroed_raw),
+        "fully_zeroed_raw_indices": fully_zeroed_raw,
+    }
+
+
 def _mcp_prox_inplace(g: torch.Tensor, eta: float, lam: float, gamma: float) -> None:
     """Closed-form Euclidean Minimax Concave Penalty (MCP) proximal map clamped to [0, 1]."""
     with torch.no_grad():
@@ -402,6 +467,7 @@ class GateTabMClassifier:
         self.krf_: KRFCorrector | None = None
         self.krfs_: list[KRFCorrector | None] = []
         self.gate_diagnostics_: dict[str, float | int] = {}
+        self.gate_provenance_: dict[str, object] = {}
         self.krf_diagnostics_: dict[str, float] = {}
 
     @staticmethod
@@ -683,6 +749,7 @@ class GateTabMClassifier:
         self.krf_ = None
         self.krfs_ = []
         self.gate_diagnostics_ = {}
+        self.gate_provenance_ = {}
         self.krf_diagnostics_ = {}
 
         # Case 1: Caller provided explicit (X_val, y_val) — exact parity protocol (Run 4)
@@ -701,6 +768,7 @@ class GateTabMClassifier:
             self.modules_.append(module)
             self.capacities_.append(cap)
             self.gate_diagnostics_ = diag
+            self.gate_provenance_ = build_gate_provenance(prep, module)
             self.best_epoch_ = int(diag["best_epoch"])
             self._calibrate_and_fit_krf(
                 val_logits_list=[val_logits],
@@ -761,6 +829,12 @@ class GateTabMClassifier:
                     else float(np.mean([d[k] for d in diags]))
                 )
                 for k in diags[0]
+            }
+            self.gate_provenance_ = {
+                "folds": [
+                    build_gate_provenance(p, m)
+                    for p, m in zip(self.preps_, self.modules_)
+                ]
             }
             self.best_epoch_ = int(self.gate_diagnostics_["best_epoch"])
 
@@ -849,6 +923,7 @@ class GateTabMClassifier:
         self.modules_.append(module)
         self.capacities_.append(cap)
         self.gate_diagnostics_ = diag
+        self.gate_provenance_ = build_gate_provenance(prep, module)
         self.best_epoch_ = int(diag["best_epoch"])
 
         if use_val and val_logits is not None and z_val is not None:

@@ -182,6 +182,13 @@ class TargetAwareTypedPreprocessor:
         # Diagnostics
         self.d_cont_: int = 0
         self.d_compact_: int = 0
+        self.n_raw_features_: int = 0
+        self.raw_col_names_: list[object] = []
+        self.num_raw_idx_: list[int] = []
+        self.cat_raw_idx_: list[int] = []
+        self.cont_raw_idx_: list[int] = []
+        self.compact_raw_idx_: list[int] = []
+        self.gated_col_to_raw_idx_: list[int] = []
 
     def _split_input(
         self,
@@ -194,14 +201,23 @@ class TargetAwareTypedPreprocessor:
             self.is_df_ = is_df
             if is_df:
                 all_cols = list(X.columns)
+                self.n_raw_features_ = len(all_cols)
+                self.raw_col_names_ = list(all_cols)
+                self.cat_cols_ = []
+                self.num_cols_ = []
+                self.cat_raw_idx_ = []
+                self.num_raw_idx_ = []
                 if cat_cols is not None:
                     cat_set = set(cat_cols)
-                    self.cat_cols_ = [c for c in all_cols if c in cat_set]
-                    self.num_cols_ = [c for c in all_cols if c not in cat_set]
+                    for idx, c in enumerate(all_cols):
+                        if c in cat_set:
+                            self.cat_cols_.append(c)
+                            self.cat_raw_idx_.append(idx)
+                        else:
+                            self.num_cols_.append(c)
+                            self.num_raw_idx_.append(idx)
                 else:
-                    self.cat_cols_ = []
-                    self.num_cols_ = []
-                    for c in all_cols:
+                    for idx, c in enumerate(all_cols):
                         dt = X[c].dtype
                         dt_s = str(dt).lower()
                         if (
@@ -209,14 +225,20 @@ class TargetAwareTypedPreprocessor:
                             or getattr(dt, "name", "") == "category"
                         ):
                             self.cat_cols_.append(c)
+                            self.cat_raw_idx_.append(idx)
                         else:
                             self.num_cols_.append(c)
+                            self.num_raw_idx_.append(idx)
             else:
                 arr = np.asarray(X)
                 d = arr.shape[1]
+                self.n_raw_features_ = int(d)
+                self.raw_col_names_ = list(range(d))
                 cat_set = set(int(c) for c in (cat_cols or []))
                 self.cat_cols_ = [j for j in range(d) if j in cat_set]
                 self.num_cols_ = [j for j in range(d) if j not in cat_set]
+                self.cat_raw_idx_ = [int(j) for j in self.cat_cols_]
+                self.num_raw_idx_ = [int(j) for j in self.num_cols_]
 
         if self.is_df_:
             n = len(X)
@@ -438,18 +460,22 @@ class TargetAwareTypedPreprocessor:
                 oof_splits = list(skf.split(np.zeros(n), y_idx))
 
         compact_parts: list[np.ndarray] = []
+        compact_raw_idx: list[int] = []
         if len(self.bin_idx_) > 0:
             xb = (x_num_imp[:, self.bin_idx_] - self.bin_centers_) / self.bin_scales_
             compact_parts.append(xb.astype(np.float32))
+            compact_raw_idx.extend(self.num_raw_idx_[int(j)] for j in self.bin_idx_)
         if len(self.missing_num_idx_) > 0:
             mf = 2.0 * nan_mask[:, self.missing_num_idx_].astype(np.float32) - 1.0
             compact_parts.append(mf)
+            compact_raw_idx.extend(self.num_raw_idx_[int(j)] for j in self.missing_num_idx_)
 
         y_oh = np.eye(self.n_classes_, dtype=np.float64)[y_idx][:, te_targets]
         m_smooth = float(self.te_smoothing)
         log_denom = math.log(float(n) + 1.0)
 
-        for tokens in cat_arrays:
+        for c_i, tokens in enumerate(cat_arrays):
+            raw_c_idx = self.cat_raw_idx_[c_i]
             uniq_toks, inv, tok_counts = np.unique(
                 tokens, return_inverse=True, return_counts=True
             )
@@ -477,6 +503,7 @@ class TargetAwareTypedPreprocessor:
                 self.cat_ohe_centers_.append(np.array([], dtype=np.float64))
                 self.cat_ohe_scales_.append(np.array([], dtype=np.float64))
                 compact_parts.append(((ind - bc) / bs)[:, None].astype(np.float32))
+                compact_raw_idx.append(raw_c_idx)
                 continue
 
             use_ohe = 3 <= k_cat <= self.ohe_max_levels
@@ -514,6 +541,7 @@ class TargetAwareTypedPreprocessor:
                 p_loo = (sy_loo + m_smooth * pr_loo) / (c_loo[:, None] + m_smooth)
                 oof_te = self._prob_to_centered_logit(p_loo, pr_loo)
             compact_parts.append(oof_te.astype(np.float32))
+            compact_raw_idx.extend([raw_c_idx] * len(te_targets))
 
             # Smoothed log-frequency encoding
             freq_tbl = np.log1p(tok_counts.astype(np.float64)) / max(log_denom, 1e-6)
@@ -525,6 +553,7 @@ class TargetAwareTypedPreprocessor:
             self.cat_freq_mean_.append(fm)
             self.cat_freq_std_.append(fs)
             compact_parts.append(((f_tr - fm) / fs)[:, None].astype(np.float32))
+            compact_raw_idx.append(raw_c_idx)
 
             # Compact OHE only for low-cardinality categoricals (3 <= k_cat <= ohe_max_levels)
             self.cat_ohe_mask_.append(use_ohe)
@@ -537,6 +566,7 @@ class TargetAwareTypedPreprocessor:
                 self.cat_ohe_centers_.append(oc)
                 self.cat_ohe_scales_.append(os_)
                 compact_parts.append(((ohe - oc) / os_).astype(np.float32))
+                compact_raw_idx.extend([raw_c_idx] * k_cat)
             else:
                 self.cat_ohe_centers_.append(np.array([], dtype=np.float64))
                 self.cat_ohe_scales_.append(np.array([], dtype=np.float64))
@@ -554,6 +584,12 @@ class TargetAwareTypedPreprocessor:
         )
         self.d_cont_ = int(rg.shape[1])
         self.d_compact_ = int(x_compact.shape[1])
+        self.cont_raw_idx_ = [self.num_raw_idx_[int(j)] for j in self.cont_idx_]
+        self.compact_raw_idx_ = compact_raw_idx
+        self.gated_col_to_raw_idx_ = self.cont_raw_idx_ + self.compact_raw_idx_
+        if len(self.gated_col_to_raw_idx_) != self.d_cont_ + self.d_compact_:
+            # Diagnostic only: leave the mapping empty instead of aborting the fit.
+            self.gated_col_to_raw_idx_ = []
         return rg, ple, x_compact
 
     def fit_transform(
