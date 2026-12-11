@@ -40,11 +40,19 @@ PYTHONPATH=src python3 tests/test_lca_gradients.py
 
 ```text
 docs/
-  formulations.md          # Mathematical definitions & open hypotheses
+  formulations.md          # Core mathematical definitions & open hypotheses
+research/
+  00-master-synthesis.md   # Cross-disciplinary synthesis & 4-stage roadmap
+  01-neuro-dynamical-math.md
+  02-decision-geometry-math.md
+  03-sota-tabular-decision-survey.md
+  04-control-physics-optimization.md
 src/neuro_decision/
   datasets.py              # Stress-test decision tasks (noise traps, oblique manifolds, mixed difficulty)
   models/
     lca_gated.py           # Striatal-Gated Leaky Competing Accumulator (pure NumPy)
     baselines.py           # RF / GBDT / MLP baselines (scikit-learn + pure-NumPy fallback)
   benchmark.py             # Side-by-side benchmark harness
+tests/
+  test_lca_gradients.py    # Finite-difference BPTT gradient verification
 ```
