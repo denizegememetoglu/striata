@@ -7,8 +7,8 @@ import numpy as np
 
 from neuro_decision.datasets import load_all_benchmarks
 from neuro_decision.models.baselines import build_baselines
-from neuro_decision.models.lca_gated import StriatalGatedLCA
-from neuro_decision.models.ple_dendrotropical import DendroGateNet, PLEDendroTropical
+from neuro_decision.legacy.lca_gated import StriatalGatedLCA
+from neuro_decision.legacy.ple_dendrotropical import DendroGateNet, PLEDendroTropical
 
 
 def accuracy(y_true: np.ndarray, y_pred: np.ndarray) -> float:

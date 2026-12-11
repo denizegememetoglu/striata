@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from neuro_decision.models.ple_dendrotropical import (
+from neuro_decision.legacy.ple_dendrotropical import (
     PLEDendroTropical,
     QuantilePLEEncoder,
     _softmax,

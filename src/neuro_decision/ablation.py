@@ -12,7 +12,7 @@ import time
 import numpy as np
 
 from neuro_decision.datasets import load_all_benchmarks
-from neuro_decision.models.ple_dendrotropical import PLEDendroTropical
+from neuro_decision.legacy.ple_dendrotropical import PLEDendroTropical
 
 VARIANTS: list[tuple[str, dict[str, object]]] = [
     ("Full v0.2", {}),

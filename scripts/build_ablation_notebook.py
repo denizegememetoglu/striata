@@ -38,7 +38,7 @@ def build_ablation_notebook() -> Path:
         (ROOT / "src/neuro_decision/models/preprocessing.py").read_text()
     )
     model_src = _strip_local_and_future_imports(
-        (ROOT / "src/neuro_decision/models/dendrogate_v4_torch.py").read_text()
+        (ROOT / "src/neuro_decision/legacy/dendrogate_v4_torch.py").read_text()
     )
     datasets_src = _strip_local_and_future_imports(
         (ROOT / "src/neuro_decision/datasets.py").read_text()

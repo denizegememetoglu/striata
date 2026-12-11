@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from neuro_decision.models.lca_gated import StriatalGatedLCA, _softmax
+from neuro_decision.legacy.lca_gated import StriatalGatedLCA, _softmax
 
 
 def _compute_loss(

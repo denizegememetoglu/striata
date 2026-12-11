@@ -679,6 +679,6 @@ class _DendroGateModule(nn.Module):
         return logits, g
 
 
-from neuro_decision.models.dendrogate_v4_torch import DendroGateNetV4Torch
+from neuro_decision.legacy.dendrogate_v4_torch import DendroGateNetV4Torch
 
 DendroGateNetTorch = DendroGateNetV4Torch

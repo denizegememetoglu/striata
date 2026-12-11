@@ -156,12 +156,16 @@ class TargetAwareTypedPreprocessor:
 
         # Categorical state
         self.cat_vocab_: list[dict[str, int]] = []
+        self.cat_mode_: list[str] = []
+        self.cat_bin_pos_tok_: list[str] = []
+        self.cat_bin_center_: list[float] = []
+        self.cat_bin_scale_: list[float] = []
         self.cat_priors_: np.ndarray = np.array([], dtype=np.float64)
         self.cat_full_te_: list[np.ndarray] = []
         self.cat_unk_te_: np.ndarray = np.array([], dtype=np.float64)
         self.cat_freq_map_: list[np.ndarray] = []
-        self.cat_freq_mean_: np.ndarray = np.array([], dtype=np.float64)
-        self.cat_freq_std_: np.ndarray = np.array([], dtype=np.float64)
+        self.cat_freq_mean_: list[float] = []
+        self.cat_freq_std_: list[float] = []
         self.cat_ohe_mask_: list[bool] = []
         self.cat_ohe_centers_: list[np.ndarray] = []
         self.cat_ohe_scales_: list[np.ndarray] = []
@@ -332,7 +336,9 @@ class TargetAwareTypedPreprocessor:
         self, X: object, y_idx: np.ndarray, cat_cols: Sequence[object] | None = None
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         y_idx = np.asarray(y_idx, dtype=np.int64)
-        self.n_classes_ = int(np.max(y_idx)) + 1
+        self.n_classes_ = int(np.max(y_idx)) + 1 if len(y_idx) > 0 else 0
+        if self.n_classes_ < 2:
+            raise ValueError("TargetAwareTypedPreprocessor requires at least 2 classes.")
         x_num, cat_arrays = self._split_input(X, cat_cols=cat_cols, fit_mode=True)
         n = x_num.shape[0]
         self.n_train_ = n
@@ -401,13 +407,17 @@ class TargetAwareTypedPreprocessor:
         self.cat_unk_te_ = np.zeros(len(te_targets), dtype=np.float64)
 
         self.cat_vocab_ = []
+        self.cat_mode_ = []
+        self.cat_bin_pos_tok_ = []
+        self.cat_bin_center_ = []
+        self.cat_bin_scale_ = []
         self.cat_full_te_ = []
         self.cat_freq_map_ = []
+        self.cat_freq_mean_ = []
+        self.cat_freq_std_ = []
         self.cat_ohe_mask_ = []
         self.cat_ohe_centers_ = []
         self.cat_ohe_scales_ = []
-        freq_means = []
-        freq_stds = []
 
         # Build OOF splits once if we have any categorical columns
         oof_splits: list[tuple[np.ndarray, np.ndarray]] = []
@@ -437,6 +447,34 @@ class TargetAwareTypedPreprocessor:
             vocab = {tok: i for i, tok in enumerate(uniq_toks)}
             k_cat = len(uniq_toks)
             self.cat_vocab_.append(vocab)
+
+            # Fix Review 24 §1.2 #8: binary/constant categoricals (k_cat <= 2) emit ONE
+            # clean standardized indicator instead of 4 collinear columns (TE + freq + 2 OHE).
+            if k_cat <= 2:
+                self.cat_mode_.append("binary")
+                pos_tok = str(uniq_toks[-1])
+                ind = (inv == (k_cat - 1)).astype(np.float64)
+                bc = float(ind.mean())
+                bs = float(ind.std())
+                bs = bs if bs > 1e-8 else 1.0
+                self.cat_bin_pos_tok_.append(pos_tok)
+                self.cat_bin_center_.append(bc)
+                self.cat_bin_scale_.append(bs)
+                self.cat_full_te_.append(np.empty((0, len(te_targets)), dtype=np.float64))
+                self.cat_freq_map_.append(np.array([], dtype=np.float64))
+                self.cat_freq_mean_.append(0.0)
+                self.cat_freq_std_.append(1.0)
+                self.cat_ohe_mask_.append(False)
+                self.cat_ohe_centers_.append(np.array([], dtype=np.float64))
+                self.cat_ohe_scales_.append(np.array([], dtype=np.float64))
+                compact_parts.append(((ind - bc) / bs)[:, None].astype(np.float32))
+                continue
+
+            use_ohe = 3 <= k_cat <= self.ohe_max_levels
+            self.cat_mode_.append("low_card" if use_ohe else "high_card")
+            self.cat_bin_pos_tok_.append("")
+            self.cat_bin_center_.append(0.0)
+            self.cat_bin_scale_.append(1.0)
 
             # Full-train smoothed TE lookup table (for val/test)
             sum_y = np.zeros((k_cat, len(te_targets)), dtype=np.float64)
@@ -475,12 +513,11 @@ class TargetAwareTypedPreprocessor:
             fm = float(f_tr.mean())
             fs = float(f_tr.std())
             fs = fs if fs > 1e-8 else 1.0
-            freq_means.append(fm)
-            freq_stds.append(fs)
+            self.cat_freq_mean_.append(fm)
+            self.cat_freq_std_.append(fs)
             compact_parts.append(((f_tr - fm) / fs)[:, None].astype(np.float32))
 
-            # Compact OHE only for low-cardinality categoricals
-            use_ohe = 2 <= k_cat <= self.ohe_max_levels
+            # Compact OHE only for low-cardinality categoricals (3 <= k_cat <= ohe_max_levels)
             self.cat_ohe_mask_.append(use_ohe)
             if use_ohe:
                 ohe = np.zeros((n, k_cat), dtype=np.float64)
@@ -494,9 +531,6 @@ class TargetAwareTypedPreprocessor:
             else:
                 self.cat_ohe_centers_.append(np.array([], dtype=np.float64))
                 self.cat_ohe_scales_.append(np.array([], dtype=np.float64))
-
-        self.cat_freq_mean_ = np.asarray(freq_means, dtype=np.float64)
-        self.cat_freq_std_ = np.asarray(freq_stds, dtype=np.float64)
 
         x_cont = (
             x_num_imp[:, self.cont_idx_]
@@ -553,6 +587,13 @@ class TargetAwareTypedPreprocessor:
 
         n_te = len(self.cat_priors_)
         for c_i, tokens in enumerate(cat_arrays):
+            if self.cat_mode_[c_i] == "binary":
+                pos_tok = self.cat_bin_pos_tok_[c_i]
+                ind = np.array([1.0 if tok == pos_tok else 0.0 for tok in tokens], dtype=np.float64)
+                ind_std = (ind - self.cat_bin_center_[c_i]) / self.cat_bin_scale_[c_i]
+                compact_parts.append(ind_std[:, None].astype(np.float32))
+                continue
+
             vocab = self.cat_vocab_[c_i]
             full_te_tbl = self.cat_full_te_[c_i]
             freq_tbl = self.cat_freq_map_[c_i]
@@ -589,3 +630,66 @@ class TargetAwareTypedPreprocessor:
             else np.zeros((n, 0), dtype=np.float32)
         )
         return rg, ple, x_compact
+
+
+def prepare_native_catboost_dfs(
+    X_tr: object,
+    X_val: object,
+    X_te: object,
+    cat_cols: Sequence[object],
+) -> tuple[object, object, object]:
+    """Crash-proof CatBoost DataFrames: pure Python str tokens with '__MISSING__' for cats,
+    nullable-safe float32 (native NaN preserved) for numerics."""
+    import pandas as pd
+
+    cat_set = set(cat_cols)
+    out = []
+    for df in (X_tr, X_val, X_te):
+        cols = {}
+        for c in df.columns:
+            arr = df[c].to_numpy(dtype=object)
+            if c in cat_set:
+                cols[c] = pd.Series(_col_to_str_tokens(arr), index=df.index, dtype=object)
+            else:
+                cols[c] = pd.Series(_col_to_float64(arr).astype(np.float32), index=df.index)
+        out.append(pd.DataFrame(cols, index=df.index))
+    return out[0], out[1], out[2]
+
+
+def prepare_native_tree_category_dfs(
+    X_tr: object,
+    X_val: object,
+    X_te: object,
+    cat_cols: Sequence[object],
+) -> tuple[object, object, object]:
+    """Crash-proof LightGBM & XGBoost native-categorical DataFrames.
+
+    Fits a frozen CategoricalDtype strictly on X_tr (zero val/test leakage);
+    unseen val/test levels map to NaN and route natively.
+    """
+    import pandas as pd
+
+    cat_set = set(cat_cols)
+    cat_dtypes: dict[object, pd.CategoricalDtype] = {}
+    tr_str_cache: dict[object, np.ndarray] = {}
+    for c in cat_cols:
+        toks = _col_to_str_tokens(X_tr[c].to_numpy(dtype=object))
+        tr_str_cache[c] = toks
+        vocab = sorted(set(toks.tolist()))
+        cat_dtypes[c] = pd.CategoricalDtype(categories=vocab, ordered=False)
+
+    out = []
+    for split_i, df in enumerate((X_tr, X_val, X_te)):
+        cols = {}
+        for c in df.columns:
+            if c in cat_set:
+                toks = (
+                    tr_str_cache[c]
+                    if split_i == 0
+                    else _col_to_str_tokens(df[c].to_numpy(dtype=object))
+                )
+                cols[c] = pd.Categorical(toks, dtype=cat_dtypes[c])
+            else:
+                cols[c] = _col_to_float64(df[c].to_numpy(dtype=object)).astype(np.float32)
+        out.append(pd.DataFrame(cols, index=df.index))
+    return out[0], out[1], out[2]

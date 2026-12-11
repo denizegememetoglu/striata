@@ -171,11 +171,71 @@ def test_audit23_pandas_nullable_and_categorical_dtypes() -> None:
     # 4) Rare-class LOO fallback (min_class == 1) must exclude self from prior (Audit 23 P1-6)
     y_rare = np.zeros(10, dtype=np.int64)
     y_rare[0] = 1
-    df_rare = pd.DataFrame({"c": ["A"] * 5 + ["B"] * 5})
+    df_rare = pd.DataFrame({"c": ["A"] * 4 + ["B"] * 3 + ["C"] * 3})
     prep_r = TargetAwareTypedPreprocessor(n_bins=4, seed=0)
     _, _, comp_r = prep_r.fit_transform(df_rare, y_rare, cat_cols=["c"])
-    # Row 0 is the only positive sample; excluding row 0 leaves 0 positives -> finite & distinct from full TE
     assert np.all(np.isfinite(comp_r))
+
+
+def test_v05_binary_cat_compact_and_native_tree_prep() -> None:
+    import pandas as pd
+    from neuro_decision.models.preprocessing import (
+        prepare_native_catboost_dfs,
+        prepare_native_tree_category_dfs,
+    )
+
+    n = 80
+    df_tr = pd.DataFrame(
+        {
+            "bin_cat": pd.Categorical(["yes", "no"] * (n // 2)),
+            "low_cat": pd.Categorical(["A", "B", "C", None] * (n // 4)),
+            "cat_bool": pd.Categorical([True, False, None, True] * (n // 4)),
+            "num_na": pd.Series([1.0, 2.0, pd.NA, 4.0] * (n // 4), dtype="Float64"),
+        }
+    )
+    df_val = pd.DataFrame(
+        {
+            "bin_cat": pd.Categorical(["yes", "UNSEEN", "no", "no"]),
+            "low_cat": pd.Categorical(["A", "UNSEEN_LVL", None, "C"]),
+            "cat_bool": pd.Categorical([False, None, True, False]),
+            "num_na": pd.Series([1.5, pd.NA, 3.0, 2.0], dtype="Float64"),
+        }
+    )
+    y_tr = np.array([0, 1] * (n // 2), dtype=np.int64)
+
+    # 1) Binary categorical (k_cat == 2) MUST emit exactly 1 compact column (fixes 4x bloat!)
+    prep = TargetAwareTypedPreprocessor(n_bins=6, seed=0)
+    rg, ple, comp = prep.fit_transform(df_tr[["bin_cat"]], y_tr, cat_cols=["bin_cat"])
+    assert rg.shape == (n, 0)
+    assert comp.shape == (n, 1), f"Expected 1 col for binary cat, got {comp.shape[1]}"
+    assert prep.cat_mode_ == ["binary"]
+    _, _, comp_v = prep.transform(df_val[["bin_cat"]])
+    assert comp_v.shape == (4, 1) and np.all(np.isfinite(comp_v))
+
+    # 2) Single-class y raises ValueError cleanly
+    try:
+        TargetAwareTypedPreprocessor().fit_transform(df_tr[["bin_cat"]], np.zeros(n, dtype=np.int64), cat_cols=["bin_cat"])
+        raise AssertionError("Expected ValueError for single-class y")
+    except ValueError:
+        pass
+
+    # 3) Native CatBoost prep: pure str tokens with __MISSING__, float32 numerics
+    cat_cols = ["bin_cat", "low_cat", "cat_bool"]
+    cb_tr, cb_val, cb_te = prepare_native_catboost_dfs(df_tr, df_val, df_val, cat_cols)
+    for c in cat_cols:
+        assert all(isinstance(v, str) for v in cb_tr[c].tolist())
+        assert all(isinstance(v, str) for v in cb_val[c].tolist())
+    assert "__MISSING__" in set(cb_tr["low_cat"].tolist())
+    assert cb_tr["num_na"].dtype == np.float32
+
+    # 4) Native LightGBM/XGBoost prep: train-only frozen CategoricalDtype, unseen -> NaN
+    lgb_tr, lgb_val, lgb_te = prepare_native_tree_category_dfs(df_tr, df_val, df_val, cat_cols)
+    for c in cat_cols:
+        assert isinstance(lgb_tr[c].dtype, pd.CategoricalDtype)
+        assert lgb_tr[c].dtype == lgb_val[c].dtype == lgb_te[c].dtype
+    assert pd.isna(lgb_val["low_cat"].iloc[1])  # UNSEEN_LVL -> NaN (zero leakage)
+    assert lgb_val["low_cat"].iloc[2] == "__MISSING__"  # seen missing sentinel preserved
+    assert lgb_tr["num_na"].dtype == np.float32
 
 
 if __name__ == "__main__":
@@ -183,5 +243,6 @@ if __name__ == "__main__":
     test_ple_t_places_knot_on_sharp_target_jump()
     test_categorical_missing_oof_zero_leakage_and_empty_num()
     test_audit23_pandas_nullable_and_categorical_dtypes()
+    test_v05_binary_cat_compact_and_native_tree_prep()
     test_speed_bioresponse_and_jannis_shapes()
     print("ALL TargetAwareTypedPreprocessor TESTS PASSED!")
