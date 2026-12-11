@@ -25,25 +25,32 @@ Full mathematical derivations live in [docs/formulations.md](docs/formulations.m
 ## Implemented Prototypes
 
 - **v0.1 — `StriatalGatedLCA`** ([lca_gated.py](src/neuro_decision/models/lca_gated.py)): Go/NoGo feature gate + sharp oblique projections + top-down predictive-error Leaky Competing Accumulator with margin early exit.
-- **v0.2 — `PLEDendroTropical`** ([ple_dendrotropical.py](src/neuro_decision/models/ple_dendrotropical.py)): Empirical Quantile PLE front-end + global Go/NoGo + DNOF-inspired member-specific diverse feature gates + annealed dendritic sigmoid-product conjunctions + Sparse Tropical Rational Margin + TabM rank-1 BatchEnsemble.
+- **v0.2 — `PLEDendroTropical`** ([ple_dendrotropical.py](src/neuro_decision/models/ple_dendrotropical.py)): Quantile PLE + Go/NoGo + DNOF diverse gates + dendritic conjunctions + tropical margin + TabM BatchEnsemble (with full ablation flags).
+- **v0.2.1 — `DendroGateNet`** ([ple_dendrotropical.py](src/neuro_decision/models/ple_dendrotropical.py), PyTorch GPU port in [dendrogate_torch.py](src/neuro_decision/models/dendrogate_torch.py)): Ablation-pruned winner — **RankGauss $\Phi^{-1}(u)$ + PLE** front-end + Go/NoGo sparse gate + DNOF per-member diverse gates + dendritic AND-conjunctions + TabM BatchEnsemble + plain linear readout (tropical head dropped).
 
 ## Quick Start
 
 ```bash
+# Local CPU synthetic suite & gradient verification
 PYTHONPATH=src python3 -m neuro_decision.benchmark
+PYTHONPATH=src python3 -m neuro_decision.ablation
 PYTHONPATH=src python3 tests/test_lca_gradients.py
 PYTHONPATH=src python3 tests/test_ple_dendrotropical_gradients.py
+
+# Evren / GPU OpenML Grinsztajn benchmark (requires torch + openml + optional xgb/lgbm/catboost)
+PYTHONPATH=src python3 scripts/run_grinsztajn_evren.py --dry-run
+PYTHONPATH=src python3 scripts/run_grinsztajn_evren.py --suite 337 334 --folds 3
 ```
 
-## Synthetic Stress-Test Results (Seed 0, Untuned)
+## Synthetic Stress-Test Results (Untuned)
 
-| Dataset | RandomForest | HistGBDT | MLP (ReLU) | SG-LCA (v0.1) | PLE-DendroTrop (v0.2) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `axis_noise_trap` (30 distractors) | 91.67% | **97.50%** | 68.83% | 79.00% | 91.00% |
-| `oblique_xor_noise` (25 distractors) | 69.83% | 78.00% | 57.00% | 78.50% | **82.50%** |
-| `variable_difficulty_3c` (20 distractors) | 85.67% | 92.00% | 88.17% | **97.67%** | 92.50% |
-| `monotone_warped_rules` (exp/sinh/x^3 + 25 distractors) | 89.50% | 92.33% | 71.00% | 80.67% | **93.83%** |
-| **Mean (4 tasks)** | 84.17% | **89.96%** | 71.25% | 83.96% | **89.96%** |
+| Dataset | RandomForest | HistGBDT | MLP (ReLU) | SG-LCA (v0.1) | PLE-DendroTrop (v0.2, 2-seed) | **DendroGateNet (v0.2.1, 2-seed)** |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `axis_noise_trap` (30 distractors) | 91.67% | **97.50%** | 68.83% | 79.00% | 91.50% | 90.92% |
+| `oblique_xor_noise` (25 distractors) | 69.83% | 78.00% | 57.00% | 78.50% | 82.83% | **86.08%** |
+| `variable_difficulty_3c` (20 distractors) | 85.67% | 92.00% | 88.17% | **97.67%** | 94.25% | 94.75% |
+| `monotone_warped_rules` (exp/sinh/x^3 + 25 distractors) | 89.50% | 92.33% | 71.00% | 80.67% | 92.92% | **94.17%** |
+| **Mean (4 tasks)** | 84.17% | 89.96% | 71.25% | 83.96% | 90.38% | **91.48%** |
 
 ## Leave-One-Out Causal Ablation (v0.2, 2-Seed Mean)
 
@@ -80,9 +87,13 @@ src/neuro_decision/
   datasets.py              # Stress-test decision tasks (noise traps, oblique manifolds, mixed difficulty)
   models/
     lca_gated.py           # v0.1 Striatal-Gated Leaky Competing Accumulator (pure NumPy)
-    ple_dendrotropical.py  # v0.2 Quantile-PLE + Go/NoGo/DNOF + Dendritic + Tropical + BatchEnsemble
+    ple_dendrotropical.py  # v0.2 & v0.2.1 DendroGateNet (pure NumPy + ablation flags)
+    dendrogate_torch.py    # v0.2.1 PyTorch GPU port for Evren / Kaggle
     baselines.py           # RF / GBDT / MLP baselines
-  benchmark.py             # Side-by-side benchmark harness
+  benchmark.py             # Side-by-side synthetic benchmark harness
+  ablation.py              # Parallel leave-one-out causal ablation
+scripts/
+  run_grinsztajn_evren.py  # Resumable OpenML Grinsztajn GPU benchmark runner
 tests/
   test_lca_gradients.py
   test_ple_dendrotropical_gradients.py

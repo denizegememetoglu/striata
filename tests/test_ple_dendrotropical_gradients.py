@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from neuro_decision.models.ple_dendrotropical import PLEDendroTropical, _softmax
+from neuro_decision.models.ple_dendrotropical import (
+    PLEDendroTropical,
+    QuantilePLEEncoder,
+    _softmax,
+)
 
 
 def _compute_loss(
@@ -95,6 +99,22 @@ def test_ple_dendrotropical_gradients() -> None:
     _check_config("single_member", n_members=1)
 
 
+def test_rankgauss_monotone_invariance() -> None:
+    rng = np.random.default_rng(11)
+    X = rng.normal(size=(400, 3))
+    X_warp = np.column_stack([np.exp(X[:, 0]), np.sinh(X[:, 1]), X[:, 2] ** 3])
+
+    enc_raw = QuantilePLEEncoder(n_bins=6, use_rankgauss=True, dtype=np.float64).fit(X)
+    enc_warp = QuantilePLEEncoder(n_bins=6, use_rankgauss=True, dtype=np.float64).fit(X_warp)
+
+    z_raw = enc_raw.transform(X)
+    z_warp = enc_warp.transform(X_warp)
+    # Empirical quantile ranks match closely under strictly increasing transforms
+    corr = float(np.corrcoef(z_raw[:, :, 0].ravel(), z_warp[:, :, 0].ravel())[0, 1])
+    assert corr > 0.999, f"Expected near-exact RankGauss monotone invariance, got r={corr:.5f}"
+
+
 if __name__ == "__main__":
     test_ple_dendrotropical_gradients()
-    print("OK: all PLEDendroTropical full and ablated gradients match finite differences.")
+    test_rankgauss_monotone_invariance()
+    print("OK: all gradients and RankGauss monotone invariance verified.")

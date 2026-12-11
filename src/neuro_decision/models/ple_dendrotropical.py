@@ -36,17 +36,92 @@ def _smax_with_weights(u: np.ndarray, tau: float) -> tuple[np.ndarray, np.ndarra
     return val, weights
 
 
+def _norm_ppf(p: np.ndarray) -> np.ndarray:
+    """Acklam rational approximation to standard normal inverse CDF (max err < 1.2e-9)."""
+    p = np.clip(np.asarray(p, dtype=np.float64), 1e-6, 1.0 - 1e-6)
+    a = np.array(
+        [
+            -3.969683028665376e01,
+            2.209460984245205e02,
+            -2.759285104469687e02,
+            1.383577518672690e02,
+            -3.066479806614716e01,
+            2.506628277459239e00,
+        ]
+    )
+    b = np.array(
+        [
+            -5.447609879822406e01,
+            1.615858368580409e02,
+            -1.556989798598866e02,
+            6.680131188771972e01,
+            -1.328068155288572e01,
+        ]
+    )
+    c = np.array(
+        [
+            -7.784894002430293e-03,
+            -3.223964580411365e-01,
+            -2.400758277161838e00,
+            -2.549732539343734e00,
+            4.374664141464968e00,
+            2.938163982698783e00,
+        ]
+    )
+    d = np.array(
+        [
+            7.784695709041462e-03,
+            3.224671290700398e-01,
+            2.445134137142996e00,
+            3.754408661907416e00,
+        ]
+    )
+    p_low, p_high = 0.02425, 1.0 - 0.02425
+    x = np.empty_like(p)
+
+    lo = p < p_low
+    if np.any(lo):
+        q = np.sqrt(-2.0 * np.log(p[lo]))
+        x[lo] = (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / (
+            (((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0
+        )
+
+    mid = (~lo) & (p <= p_high)
+    if np.any(mid):
+        q = p[mid] - 0.5
+        r = q * q
+        x[mid] = (
+            (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q
+        ) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0)
+
+    hi = p > p_high
+    if np.any(hi):
+        q = np.sqrt(-2.0 * np.log(1.0 - p[hi]))
+        x[hi] = -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / (
+            (((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0
+        )
+    return x
+
+
 class QuantilePLEEncoder:
     """Empirical CDF quantile map followed by Piecewise Linear Encoding (PLE).
 
     Strictly invariant to any monotone increasing per-feature transformation.
+    When use_rankgauss=True, replaces centered uniform rank (2u - 1) with
+    RankGauss Phi^{-1}(u), preserving both monotone invariance and Gaussian
+    linearity for oblique rules.
     """
 
     def __init__(
-        self, n_bins: int = 6, n_quantiles: int = 128, dtype: np.dtype = np.float32
+        self,
+        n_bins: int = 6,
+        n_quantiles: int = 128,
+        use_rankgauss: bool = False,
+        dtype: np.dtype = np.float32,
     ) -> None:
         self.n_bins = n_bins
         self.n_quantiles = n_quantiles
+        self.use_rankgauss = use_rankgauss
         self.dtype = np.dtype(dtype)
         self.q_grid_: np.ndarray | None = None
         self.q_vals_: np.ndarray | None = None
@@ -67,8 +142,12 @@ class QuantilePLEEncoder:
 
         b_idx = np.arange(self.n_bins, dtype=np.float64)[None, None, :]
         ple = np.clip(u[:, :, None] * self.n_bins - b_idx, 0.0, 1.0)
-        centered = (2.0 * u - 1.0)[:, :, None]
-        out = np.concatenate([centered, ple], axis=2)  # (N, d, n_bins + 1)
+        if self.use_rankgauss:
+            eps = 0.5 / self.n_quantiles
+            scalar = _norm_ppf(np.clip(u, eps, 1.0 - eps))[:, :, None]
+        else:
+            scalar = (2.0 * u - 1.0)[:, :, None]
+        out = np.concatenate([scalar, ple], axis=2)  # (N, d, n_bins + 1)
         return out.astype(self.dtype, copy=False)
 
 
@@ -115,6 +194,7 @@ class PLEDendroTropical:
         tau_trop_start: float = 1.0,
         tau_trop_end: float = 0.25,
         use_ple: bool = True,
+        use_rankgauss: bool = False,
         use_global_gate: bool = True,
         use_div_gate: bool = True,
         use_conjunction: bool = True,
@@ -139,6 +219,7 @@ class PLEDendroTropical:
         self.tau_trop_start = tau_trop_start
         self.tau_trop_end = tau_trop_end
         self.use_ple = use_ple
+        self.use_rankgauss = use_rankgauss
         self.use_global_gate = use_global_gate
         self.use_div_gate = use_div_gate
         self.use_conjunction = use_conjunction
@@ -339,7 +420,11 @@ class PLEDendroTropical:
         X = np.asarray(X, dtype=np.float64)
         y = np.asarray(y, dtype=np.int64)
         if self.use_ple:
-            self.encoder_ = QuantilePLEEncoder(n_bins=self.n_bins, dtype=self.dtype).fit(X)
+            self.encoder_ = QuantilePLEEncoder(
+                n_bins=self.n_bins,
+                use_rankgauss=self.use_rankgauss,
+                dtype=self.dtype,
+            ).fit(X)
         else:
             self.encoder_ = StandardScalarEncoder(dtype=self.dtype).fit(X)
         X_enc = self.encoder_.transform(X)
@@ -407,3 +492,20 @@ class PLEDendroTropical:
         if not self.use_global_gate:
             return np.ones(self.n_features_, dtype=self.dtype)
         return _sigmoid(self.params_["w_g"] / self.dtype.type(self.tau_gate_))
+
+
+class DendroGateNet(PLEDendroTropical):
+    """Ablation-pruned v0.2.1 architecture: RankGauss-PLE + Go/NoGo + DNOF + Dendritic AND + TabM + Linear head.
+
+    Drops the tropical rational head (dead weight in ablation) and upgrades the
+    scalar channel from uniform rank (2u - 1) to RankGauss Phi^{-1}(u).
+    """
+
+    def __init__(self, **kwargs: object) -> None:
+        kwargs.setdefault("use_ple", True)
+        kwargs.setdefault("use_rankgauss", True)
+        kwargs.setdefault("use_global_gate", True)
+        kwargs.setdefault("use_div_gate", True)
+        kwargs.setdefault("use_conjunction", True)
+        kwargs.setdefault("use_tropical", False)
+        super().__init__(**kwargs)
