@@ -490,6 +490,7 @@ def run_fair_fold(
 
     cell4_tabarena = """# Full-Row Blind Run across ALL 26 Official TabArena-v0.1 Classification Tasks
 N_FOLDS = 3
+START_IDX = 1
 RESUME_FROM_EXISTING = True
 OUT_PATH = Path("/kaggle/working/tabarena26_v05_blind.jsonl")
 
@@ -507,8 +508,10 @@ elif OUT_PATH.exists():
     OUT_PATH.unlink()
 
 t_run_start = time.perf_counter()
-print(f"================ TabArena-26 Blind Out-of-Sample Run (FULL ROWS, 3 folds) ================")
+print(f"================ TabArena-26 Blind Out-of-Sample Run (Tasks {START_IDX}..26, FULL ROWS, 3 folds) ================")
 for idx, (task_id, expected_name) in enumerate(TABARENA_26_TASKS, start=1):
+    if idx < START_IDX:
+        continue
     if task_id in completed:
         print(f"[{idx}/{len(TABARENA_26_TASKS)}] task={task_id} ({expected_name}) already logged, skipping.")
         continue
@@ -535,9 +538,21 @@ for idx, (task_id, expected_name) in enumerate(TABARENA_26_TASKS, start=1):
         raise ValueError(f"OpenML column names mismatch attr_names on {dataset.name}.")
     aligned_cat_mask = [bool(cat_by_name[c]) for c in X_df.columns]
 
+    # Handle OpenML string/date columns marked non-categorical in cat_mask (e.g. Marketing_Campaign Dt_Customer)
+    X_df = X_df.copy()
+    for col_i, col_name in enumerate(list(X_df.columns)):
+        if not aligned_cat_mask[col_i]:
+            ser = X_df[col_name]
+            if not (pd.api.types.is_numeric_dtype(ser) or pd.api.types.is_bool_dtype(ser)):
+                parsed = pd.to_datetime(ser, errors="coerce", format="mixed")
+                if parsed.notna().mean() >= 0.5:
+                    epoch = pd.Timestamp("1970-01-01")
+                    X_df[col_name] = ((parsed - epoch) / pd.Timedelta(days=1)).astype(np.float64)
+                else:
+                    aligned_cat_mask[col_i] = True
+
     y = LabelEncoder().fit_transform(y_ser.astype(str).to_numpy())
     clean_cols = [f"f{i}" for i in range(X_df.shape[1])]
-    X_df = X_df.copy()
     X_df.columns = clean_cols
     cat_cols = [c for c, is_cat in zip(clean_cols, aligned_cat_mask) if is_cat]
     num_cols = [c for c, is_cat in zip(clean_cols, aligned_cat_mask) if not is_cat]

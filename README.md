@@ -1,46 +1,46 @@
 # striata
 
-Neural decision-making architectures for tabular data (`GateTabM`, Prox-SGD MCP feature gating, and composable Kernel Residual Flow), developed through iterative ablation and benchmarking on the Grinsztajn et al. (NeurIPS 2022) OpenML suites and TabArena-v0.1 (NeurIPS 2025).
+Neural decision-making architectures for tabular data (`GateTabM`, Prox-SGD MCP feature gating, and composable Kernel Residual Flow), evaluated across 49 real tabular classification datasets from Grinsztajn et al. (NeurIPS 2022) and TabArena-v0.1 (NeurIPS 2025).
 
-## Overview
+## Summary of results
 
-Across 25 research and audit notes ([research/](research/)) and three Kaggle GPU runs on the 23 Grinsztajn classification tasks (Suites 337 and 334), `DendroGateNet v0.4` finished first across accuracy, log-loss, ECE, and mean rank on both the full 23-task set and the 19 clean tasks ([kaggle_v04_grinsztajn_23.md](results/kaggle_v04_grinsztajn_23.md)).
+`GateTabM v0.5` grew out of iterative ablation and pre-ship code audits across 25 research notes ([research/](research/)). An 8-arm leave-one-out ablation on `v0.4` ([kaggle_v04_loo_ablation.md](results/kaggle_v04_loo_ablation.md)) showed that the dendritic AND units hurt real-table accuracy (`+0.19%` and `-0.0023` NLL when replaced with plain `SwiGLU`), while `DNOF + Rademacher` ensemble diversity (`-0.95%`), `Prox-SGD MCP` sparsity (`-0.29%` non-HDLSS, `-3.85%` synthetic traps), `PLE_t` (`-0.13%`), and `KRF` (`-0.09%`) all contributed.
 
-An 8-arm leave-one-out ablation on Kaggle GPU ([kaggle_v04_loo_ablation.md](results/kaggle_v04_loo_ablation.md)) then showed that the dendritic AND units hurt real-table performance. Replacing them with plain `SwiGLU` raised real-table accuracy by `+0.19%` and lowered NLL by `0.0023`. In the same ablation, `DNOF + Rademacher` ensemble diversity (`-0.95%` when removed), `Prox-SGD MCP` feature sparsity (`-0.29%` on non-HDLSS real tasks, `-3.85%` on synthetic traps), `PLE_t` binning (`-0.13%`), and `KRF` neighbor correction (`-0.09%`) each contributed measurable gains.
+In `v0.5`, the dendritic branch is removed and the surviving architecture (`GateTabM` + `KRFCorrector`) is evaluated under an unconfounded protocol against native-categorical early-stopped CatBoost, LightGBM, XGBoost (2000 trees, ES 100, 4 CPU threads), RandomForest, and faithful vanilla `TabM-mini` (Gorishniy et al., ICLR 2025) on identical 85/15 inner splits and identical temperature calibration. To test against benchmark overfitting, the exact frozen `v0.5` codebase was then evaluated with zero changes on all 26 official TabArena-v0.1 TabPFNv2-compatible classification tasks (25 with no overlap with Grinsztajn, full rows, up to 8 classes).
 
-In `v0.5`, the dendritic AND branch is removed and the surviving model is renamed `GateTabM` (`GateTabMClassifier`) with a standalone `KRFCorrector`. Three engineering issues found during review ([24-neon-v05-review.md](research/24-neon-v05-review.md), [25-v05-pre-ship-audit.md](research/25-v05-pre-ship-audit.md)) are also addressed: wide-table regularization is controlled by one smooth aspect-ratio scalar $s(n_{\text{tr}}, d) = \min(1, \sqrt{n_{\text{tr}} / (25 d)})$, binary categoricals no longer expand into four collinear columns in `preprocessing.py`, and the Run 4 benchmark replaces OHE fixed-iteration baselines with native-categorical early-stopped GBDTs and vanilla `TabM-mini` on shared 85/15 inner splits. A frozen blind test (Run 5) evaluates the exact same `v0.5` defaults on 26 TabArena-v0.1 tasks (25 with no overlap with Grinsztajn).
+## Run 5: Blind out-of-sample benchmark (TabArena-26, full rows)
 
-## Kaggle Run 3 results (v0.4, Grinsztajn 23 tasks)
+Zero-tweak frozen `GateTabM v0.5` on 26 TabArena-v0.1 tasks ([kaggle_v05_tabarena26_blind.md](results/kaggle_v05_tabarena26_blind.md)). Primary metric is TabArena Mean Normalized Score (`MNS`: `2*AUC - 1` binary, `1 - NLL/NLL_prior` multiclass).
 
-Run 3 compared `DendroGateV4` against fixed-iteration OHE baselines to keep cross-version numbers comparable from `v0.2.1` through `v0.4`. That setup also counted `covertype` twice across Suites 337 and 334. Run 4 removes those confounds with native-categorical early-stopped GBDTs, shared 85/15 inner splits, vanilla `TabM-mini`, both raw and temperature-scaled calibration metrics, and Unique-17 source-cluster bootstrap CIs.
+| Model | MNS (cal) | Acc | AUC | LL (cal) | ECE (cal) | Mean rank | Fit (s) | Mean params |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `CatBoost (Native)` | 0.6785 | 85.86% | 0.8667 | 0.3274 | 0.0229 | 3.81 | 35.8 | - |
+| `GateTabM v0.5 + KRF` | 0.6726 | 85.83% | 0.8646 | 0.3322 | 0.0223 | 3.73 | 4.9 | 210k |
+| `TabM-mini + KRF` | 0.6726 | 85.71% | 0.8646 | 0.3325 | 0.0236 | 3.65 | 4.9 | 726k |
+| `TabM-mini` | 0.6726 | 85.71% | 0.8646 | 0.3328 | 0.0233 | 3.81 | 4.9 | 726k |
+| `GateTabM v0.5 (Trunk)` | 0.6721 | 85.79% | 0.8644 | 0.3331 | 0.0229 | 3.88 | 4.9 | 210k |
+| `XGBoost (Native)` | 0.6657 | 85.68% | 0.8600 | 0.3323 | 0.0232 | 5.42 | 0.6 | - |
+| `LightGBM (Native)` | 0.6625 | 85.75% | 0.8584 | 0.3343 | 0.0233 | 5.23 | 0.4 | - |
+| `RandomForest` | 0.6431 | 85.36% | 0.8522 | 0.3551 | 0.0335 | 6.46 | 1.3 | - |
 
-### Clean 19 tasks (excluding electricity and eye_movements)
+On ROC-AUC, `GateTabM + KRF` beat native LightGBM (`+0.0062`, `17W/5T/4L`, `p_holm = 0.0147`, 95% CI `[+0.0010, +0.0110]`) and native XGBoost (`+0.0046`, `16W/3T/7L`, `p_holm = 0.0442`), and equal-budget `GateTabM (Trunk)` beat native LightGBM (`+0.0060`, `p_holm = 0.0375`). The LightGBM ROC-AUC win also holds on Strictly Blind-25 (`p_holm = 0.0230`). `GateTabM` matched `TabM-mini` with 3.5x fewer parameters (`210k` vs `726k`), achieved the lowest overall ECE (`0.0223`), beat `TabM-mini` across every metric on the 6 multiclass tasks (`+0.65%` accuracy, `183k` vs `837k` params), and zeroed uninformative columns on unseen sparse tables (`coil2000_insurance`: `68/120` zeroed, `+0.034` MNS over `TabM-mini`; `E-CommereShipping`: `19/24` zeroed, first overall; `churn`: `10/24` zeroed, first overall).
 
-| Model | Mean Acc | Mean Log-Loss | Mean ECE | Mean Rank | H2H vs `DendroGateV4` |
-| --- | ---: | ---: | ---: | ---: | --- |
-| `DendroGateV4` (v0.4) | 79.07% | 0.4235 | 0.0149 | 2.11 | - |
-| CatBoost (OHE, 500) | 78.57% | 0.4335 | 0.0168 | 2.53 | 10W / 3T / 6L (`+0.50%`) |
-| LightGBM (OHE, 300) | 78.34% | 0.4396 | 0.0259 | 3.74 | 14W / 3T / 2L (`+0.73%`) |
-| XGBoost (OHE, 300) | 78.26% | 0.4375 | 0.0216 | 3.63 | 12W / 5T / 2L (`+0.81%`) |
-| HistGBDT | 78.22% | 0.4494 | 0.0359 | 4.47 | 14W / 2T / 3L (`+0.85%`) |
-| RandomForest | 77.93% | 0.4494 | 0.0273 | 4.53 | 17W / 1T / 1L (`+1.14%`) |
-| MLP (ReLU) | 77.06% | 0.4539 | 0.0255 | 7.00 | 18W / 0T / 1L (`+2.01%`) |
+## Run 4: Fair Boss-Fight benchmark (Grinsztajn Unique-17 clean clusters)
 
-Per-dataset tables and earlier run logs are in [results/README.md](results/README.md) and [results/kaggle_v04_grinsztajn_23.md](results/kaggle_v04_grinsztajn_23.md).
+Same shared 85/15 protocol across all 23 Grinsztajn tasks, aggregated into 17 unique clean source clusters (`covertype` and `default-credit` merged; `electricity` and `eye_movements` excluded; [kaggle_v05_grinsztajn_bossfight.md](results/kaggle_v05_grinsztajn_bossfight.md)).
 
-## v0.4 leave-one-out ablation
+| Model | Acc | AUC | LL (cal) | ECE (cal) | Mean rank | Fit (s) | Mean params |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `TabM-mini + KRF` | 78.97% | 0.8557 | 0.4228 | 0.0136 | 2.97 | 15.0 | 742k |
+| `GateTabM v0.5 + KRF` | 78.95% | 0.8555 | 0.4236 | 0.0152 | 4.06 | 14.5 | 492k |
+| `TabM-mini` | 78.93% | 0.8556 | 0.4235 | 0.0145 | 3.44 | 15.0 | 742k |
+| `CatBoost (Native)` | 78.92% | 0.8541 | 0.4263 | 0.0145 | 3.24 | 3.9 | - |
+| `GateTabM v0.5 (Trunk)` | 78.84% | 0.8553 | 0.4241 | 0.0150 | 4.76 | 14.5 | 492k |
+| `LightGBM (Native)` | 78.78% | 0.8528 | 0.4278 | 0.0154 | 4.53 | 0.7 | - |
+| `XGBoost (Native)` | 78.74% | 0.8525 | 0.4286 | 0.0139 | 5.47 | 1.1 | - |
+| `RandomForest` | 77.80% | 0.8408 | 0.4497 | 0.0264 | 7.53 | 3.9 | - |
 
-Negative $\Delta$ means removing the component lowered accuracy; positive $\Delta$ means removing it helped.
-
-| Ablated component | Real 7-task $\Delta$ (no-Bio 6-task) | Synth 4-task $\Delta$ | v0.5 decision |
-| --- | ---: | ---: | --- |
-| `- Diversity` (`DNOF + Rademacher`) | `-0.95%` (`-1.06%`, `7H/0T/0W`) | `-1.23%` (`4H/0T/0W`) | Keep (isolated against `TabM-mini` in Run 4) |
-| `- PLE_t` | `-0.13%` (`-0.14%`, `4H/3T/0W`) | `-0.37%` | Keep (with 1-col binary cat fix) |
-| `- MCP Gate` (Prox-SGD) | `-0.10%` (`-0.29%`, `5H/1T/0W`) | `-3.85%` (`4H/0T/0W`) | Keep (with smooth $s(n,d)$ attenuation) |
-| `- KRF` (Confidence-Gated) | `-0.09%` (`-0.10%`, `2H/5T/0W`) | `-0.06%` | Keep (extracted into `KRFCorrector`) |
-| `- GAM Skip` | `+0.02%` (`-0.13%`, `4H/2T/0W`) | `-0.06%` | Keep (with dropout and ridge-scaled L2) |
-| `- PLR` (Periodic) | `+0.09%` (`-0.17%`) | `-0.63%` | Keep (with `n_freq = round(base * s^2)`) |
-| `- Dendritic AND` (100% SwiGLU) | `+0.19%` (NLL `-0.0023`) | `-0.54%` | Cut (pruned; renamed to `GateTabM`) |
+On Clean-19 tasks, `GateTabM v0.5 + KRF` finished first in accuracy (`79.00%`) and ROC-AUC (`0.8565`). On Unique-17, the top four models landed in statistical parity (`p_holm = 1.0`). `KRFCorrector` improved both `GateTabM` (`+0.11%` Acc) and vanilla `TabM-mini` (`+0.04%` Acc, rank `3.44` to `2.97`, best ECE `0.0136`). Full history across Runs 1 to 5 and the v0.4 LOO ablation is indexed in [results/README.md](results/README.md).
 
 ## GateTabM v0.5 architecture
 
@@ -50,7 +50,7 @@ Wide-table regularization in [gate_tabm.py](src/neuro_decision/models/gate_tabm.
 
 Global feature gating (`g_global`) stays outside AdamW and updates with exact Euclidean Proximal-SGD MCP so irrelevant columns reach exact zero without AdamW momentum interference. Per-member diversity comes from DNOF feature gates (`w_div`) paired with a TabM layer-0 Rademacher adapter (`stem_r`) feeding a Pre-LN Residual SwiGLU BatchEnsemble trunk trained with independent per-member cross-entropy.
 
-`KRFCorrector` ([krf.py](src/neuro_decision/models/krf.py)) implements preconditioned sparse LOO Kernel Residual Flow ($C_{t+1} = C_t + \eta D_c^{-1} A^\top (Y - AC_t)$, $\rho \le 1$) behind a margin confidence gate. Because it is decoupled from the trunk, one training run yields both pure parametric `GateTabM (Trunk)` and `GateTabM + KRF`, and the same corrector attaches to `VanillaTabMMiniTorch` ([tabm_mini.py](src/neuro_decision/models/tabm_mini.py)) as a matched control.
+`KRFCorrector` ([krf.py](src/neuro_decision/models/krf.py)) implements preconditioned sparse LOO Kernel Residual Flow ($C_{t+1} = C_t + \eta D_c^{-1} A^\top (Y - AC_t)$, $\rho \le 1$) behind a margin confidence gate. Because it is decoupled from the trunk, one fit yields both `GateTabM (Trunk)` and `GateTabM + KRF`, and the same corrector attaches to `VanillaTabMMiniTorch` ([tabm_mini.py](src/neuro_decision/models/tabm_mini.py)) as a matched control.
 
 ## Quick start
 
@@ -100,10 +100,6 @@ notebooks/
   dendrogate_grinsztajn_kaggle.ipynb     # Historical Kaggle Run 3 notebook (v0.4)
   dendrogate_v04_ablation_kaggle.ipynb   # Historical Kaggle 8-arm LOO ablation notebook (v0.4)
 research/                  # 25 research notes and pre-ship code audits
-results/                   # Index (results/README.md) and Kaggle run reports
+results/                   # Index (results/README.md) and Kaggle Runs 1-5 reports
 tests/                     # Gradient, preprocessor, and statistical inference unit tests
 ```
-
-## Early synthetic benchmarks (v0.1 to v0.2.1)
-
-Initial CPU runs on four synthetic tasks with 20 to 30 distractor columns tracked early prototype progress: `MLP (ReLU) 71.25%`, `SG-LCA v0.1 83.96%`, `RandomForest 84.17%`, `HistGBDT 89.96%`, `PLE-DendroTrop v0.2 90.38%`, and `DendroGateNet v0.2.1 91.48%`.
