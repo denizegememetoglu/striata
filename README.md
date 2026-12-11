@@ -78,11 +78,19 @@ Negative $\Delta$ means removing that component **hurt** accuracy (i.e., the com
 docs/
   formulations.md          # Core mathematical definitions & open hypotheses
 research/
-  00-master-synthesis.md   # Cross-disciplinary synthesis & 4-stage roadmap
-  01-neuro-dynamical-math.md
-  02-decision-geometry-math.md
-  03-sota-tabular-decision-survey.md
-  04-control-physics-optimization.md
+  00-master-synthesis.md              # Wave 1 synthesis & initial 4-stage roadmap
+  01-neuro-dynamical-math.md          # Human neuro & dynamical systems
+  02-decision-geometry-math.md        # Spectral bias, tropical, tensors, splines, PFNs
+  03-sota-tabular-decision-survey.md  # Empirical tabular & sequence SOTA audit + DNOF
+  04-control-physics-optimization.md  # Hopfield, Ortega-Braun, OptNet, LISTA, Hedge
+  05-nonhuman-bio-decisions.md        # Slime mold, fly LSH, bee quorum, immune, chemotaxis
+  06-biochem-gene-reaction-networks.md # Kinetic proofreading, MWC allostery, Hill GRNs, CRNs
+  07-category-algebra-sheaf-logic.md  # t-norms, cellular sheaves, hyperbolic/ultrametric, FCA, ICP
+  08-econ-market-social-choice-math.md # Rational inattention, markets, auctions, Condorcet, SPRT
+  09-quantum-wave-signal-geometry.md  # Born POVM, SCAD/MCP/Group-IHT, wavelets, Kuramoto
+  10-ruthless-critique-and-v03-blueprints.md # Mathematical audit of v0.2.1 & 3 v0.3 blueprints
+  11-frontier-2025-2026-paper-hunt.md # 12 verified 2025-2027 frontier papers (DNOF, DTSemNet, ...)
+  12-grand-cross-domain-catalog.md    # Grand 11-agent cross-domain synthesis & next sequence
 src/neuro_decision/
   datasets.py              # Stress-test decision tasks (noise traps, oblique manifolds, mixed difficulty)
   models/
