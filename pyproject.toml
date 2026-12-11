@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neuro-decision"
+version = "0.1.0"
+description = "Neuroscience-grounded mathematical formulations for machine decision-making beyond trees and vanilla transformers"
+authors = [{ name = "Deniz Ege Memetoğlu", email = "denizegememetoglu@gmail.com" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+baselines = ["scikit-learn>=1.3"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
