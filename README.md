@@ -45,6 +45,26 @@ PYTHONPATH=src python3 tests/test_ple_dendrotropical_gradients.py
 | `monotone_warped_rules` (exp/sinh/x^3 + 25 distractors) | 89.50% | 92.33% | 71.00% | 80.67% | **93.83%** |
 | **Mean (4 tasks)** | 84.17% | **89.96%** | 71.25% | 83.96% | **89.96%** |
 
+## Leave-One-Out Causal Ablation (v0.2, 2-Seed Mean)
+
+Negative $\Delta$ means removing that component **hurt** accuracy (i.e., the component earned its keep).
+
+| Variant | `axis_noise_trap` | `oblique_xor` | `var_diff_3c` | `monotone_warped` | Mean | Mean $\Delta$ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Full v0.2** | 91.50% | 82.83% | 94.25% | 92.92% | 90.38% | base |
+| `- Go/NoGo gate` | 89.17% (-2.33%) | 77.08% (-5.75%) | 91.50% (-2.75%) | 90.08% (-2.83%) | 86.96% | **-3.42%** |
+| `- DNOF div gate` | 91.17% (-0.33%) | 81.33% (-1.50%) | 93.08% (-1.17%) | 92.92% (+0.00%) | 89.62% | **-0.75%** |
+| `- Dendritic AND` | 92.00% (+0.50%) | 82.75% (-0.08%) | 93.42% (-0.83%) | 90.83% (-2.08%) | 89.75% | **-0.63%** |
+| `- Quantile PLE` | 88.50% (-3.00%) | 85.83% (+3.00%) | 96.67% (+2.42%) | 89.58% (-3.33%) | 90.15% | -0.23% *(bimodal!)* |
+| `- TabM (M=1)` | 91.92% (+0.42%) | 82.33% (-0.50%) | 94.25% (+0.00%) | 92.25% (-0.67%) | 90.19% | -0.19% |
+| `- Tropical head` | 91.42% (-0.08%) | 84.33% (+1.50%) | 92.83% (-1.42%) | 94.00% (+1.08%) | **90.65%** | **+0.27%** *(cut!)* |
+
+**Key causal findings:**
+1. **Go/NoGo sparse gate (`-3.42%`)** is the single biggest driver across every task.
+2. **DNOF per-member diverse gating (`-0.75%`)** and **Dendritic AND (`-0.63%`, `-2.08%` on warped conjunctions)** both contribute real signal.
+3. **Quantile PLE is sharply bimodal:** `+3.00% / +3.33%` on discontinuous/warped rules, but `-3.00% / -2.42%` on linear-oblique Gaussian tasks because uniform CDF rank $u_j$ warps Gaussian linearity. Replacing centered $2u_j-1$ with **RankGauss $\Phi^{-1}(u_j)$ + PLE** should capture both regimes simultaneously.
+4. **Tropical head (`+0.27%` when removed)** did not pull its weight — replace with a plain linear readout.
+
 ## Layout
 
 ```text

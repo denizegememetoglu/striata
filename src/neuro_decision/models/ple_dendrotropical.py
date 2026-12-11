@@ -1,14 +1,12 @@
 """PLE-DendroTropical (v0.2): Quantile PLE + Go/NoGo + DNOF Diversity + Dendritic Conjunctions + Sparse Tropical Margin + TabM BatchEnsemble.
 
-Pure-NumPy vectorized prototype designed around five convergent principles:
-1. Empirical quantile rank + Piecewise Linear Embeddings (PLE) for monotone-warp
-   invariance and breaking neural spectral bias.
-2. Global Basal Ganglia Go/NoGo sparse gate + DNOF-style per-member diverse
-   feature subspace gating to suppress irrelevant distractors.
-3. Sharp annealed dendritic sigmoid-product conjunctions (depth-2 oblique/axis AND).
-4. Sparse Tropical Rational Margin (smax - smax) over conjunction atoms for exact
-   DNF / XOR-of-conjunctions / polyhedral separation without tree branching.
-5. TabM-style rank-1 BatchEnsemble trained with per-member cross-entropy losses.
+Supports clean component switches for leave-one-out causal ablation:
+- use_ple: Empirical quantile + Piecewise Linear Encoding vs. standardized raw scalars
+- use_global_gate: Basal Ganglia Go/NoGo sparse feature gate vs. fixed ones
+- use_div_gate: DNOF-style per-member diverse feature gates vs. fixed ones
+- use_conjunction: Dendritic product (p1 * p2) vs. single sigmoid subunit (p1)
+- use_tropical: Sparse Tropical Rational Margin (smax - smax) vs. linear readout
+- n_members: TabM BatchEnsemble heads (M=4 vs. M=1 single head)
 """
 
 from __future__ import annotations
@@ -74,8 +72,29 @@ class QuantilePLEEncoder:
         return out.astype(self.dtype, copy=False)
 
 
+class StandardScalarEncoder:
+    """Plain z-score standardization returning shape (N, d, 1) for PLE ablation."""
+
+    def __init__(self, dtype: np.dtype = np.float32) -> None:
+        self.dtype = np.dtype(dtype)
+        self.mean_: np.ndarray | None = None
+        self.std_: np.ndarray | None = None
+
+    def fit(self, X: np.ndarray) -> "StandardScalarEncoder":
+        X = np.asarray(X, dtype=np.float64)
+        self.mean_ = X.mean(axis=0)
+        std = X.std(axis=0)
+        self.std_ = np.where(std > 1e-8, std, 1.0)
+        return self
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        X = np.asarray(X, dtype=np.float64)
+        z = (X - self.mean_) / self.std_
+        return z[:, :, None].astype(self.dtype, copy=False)
+
+
 class PLEDendroTropical:
-    """v0.2 neuro-geometric decision architecture in pure NumPy."""
+    """v0.2 neuro-geometric decision architecture in pure NumPy with ablation flags."""
 
     def __init__(
         self,
@@ -95,6 +114,11 @@ class PLEDendroTropical:
         tau_conj_end: float = 0.18,
         tau_trop_start: float = 1.0,
         tau_trop_end: float = 0.25,
+        use_ple: bool = True,
+        use_global_gate: bool = True,
+        use_div_gate: bool = True,
+        use_conjunction: bool = True,
+        use_tropical: bool = True,
         dtype: np.dtype = np.float32,
         seed: int = 0,
     ) -> None:
@@ -114,12 +138,17 @@ class PLEDendroTropical:
         self.tau_conj_end = tau_conj_end
         self.tau_trop_start = tau_trop_start
         self.tau_trop_end = tau_trop_end
+        self.use_ple = use_ple
+        self.use_global_gate = use_global_gate
+        self.use_div_gate = use_div_gate
+        self.use_conjunction = use_conjunction
+        self.use_tropical = use_tropical
         self.dtype = np.dtype(dtype)
         self.seed = seed
 
-        self.encoder_: QuantilePLEEncoder | None = None
+        self.encoder_: QuantilePLEEncoder | StandardScalarEncoder | None = None
         self.n_features_: int = 0
-        self.n_channels_: int = n_bins + 1
+        self.n_channels_: int = (n_bins + 1) if use_ple else 1
         self.n_classes_: int = 0
         self.params_: dict[str, np.ndarray] = {}
         self.tau_gate_: float = tau_gate_end
@@ -136,25 +165,33 @@ class PLEDendroTropical:
         scale_w = np.sqrt(1.5 / max(r, 1))
         dt = self.dtype
 
-        self.params_ = {
-            "w_g": np.full(d, 0.35, dtype=dt),
-            "w_div": rng.normal(0.0, 0.45, size=(m, d)).astype(dt),
+        params: dict[str, np.ndarray] = {
             "U1": rng.normal(0.0, scale_u, size=(dim, r)).astype(dt),
             "c1": rng.normal(0.0, 0.2, size=(m, r)).astype(dt),
-            "U2": rng.normal(0.0, scale_u, size=(dim, r)).astype(dt),
-            "c2": rng.normal(0.0, 0.2, size=(m, r)).astype(dt),
             "s_m": (1.0 + rng.normal(0.0, 0.15, size=(m, r))).astype(dt),
-            "W_pos": rng.normal(0.0, scale_w, size=(r, c * k)).astype(dt),
-            "b_pos": rng.normal(0.0, 0.05, size=(m, c, k)).astype(dt),
-            "W_neg": rng.normal(0.0, scale_w, size=(r, c * k)).astype(dt),
-            "b_neg": rng.normal(0.0, 0.05, size=(m, c, k)).astype(dt),
         }
+        if self.use_global_gate:
+            params["w_g"] = np.full(d, 0.35, dtype=dt)
+        if self.use_div_gate:
+            params["w_div"] = rng.normal(0.0, 0.45, size=(m, d)).astype(dt)
+        if self.use_conjunction:
+            params["U2"] = rng.normal(0.0, scale_u, size=(dim, r)).astype(dt)
+            params["c2"] = rng.normal(0.0, 0.2, size=(m, r)).astype(dt)
+        if self.use_tropical:
+            params["W_pos"] = rng.normal(0.0, scale_w, size=(r, c * k)).astype(dt)
+            params["b_pos"] = rng.normal(0.0, 0.05, size=(m, c, k)).astype(dt)
+            params["W_neg"] = rng.normal(0.0, scale_w, size=(r, c * k)).astype(dt)
+            params["b_neg"] = rng.normal(0.0, 0.05, size=(m, c, k)).astype(dt)
+        else:
+            params["W_lin"] = rng.normal(0.0, scale_w, size=(r, c)).astype(dt)
+            params["b_lin"] = rng.normal(0.0, 0.05, size=(m, c)).astype(dt)
+        self.params_ = params
 
     def _forward(
-        self, X_ple: np.ndarray, tau_g: float, tau_c: float, tau_t: float
+        self, X_enc: np.ndarray, tau_g: float, tau_c: float, tau_t: float
     ) -> dict[str, np.ndarray]:
         p = self.params_
-        n, d, p_ch = X_ple.shape
+        n, d, p_ch = X_enc.shape
         m = self.n_members
         c = self.n_classes_
         k = self.n_tropical
@@ -164,54 +201,67 @@ class PLEDendroTropical:
         tc = dt.type(tau_c)
         tt = dt.type(tau_t)
 
-        g = _sigmoid(p["w_g"] / tg)  # (d,)
-        d_m = dt.type(2.0) * _sigmoid(p["w_div"])  # (M, d)
+        g = _sigmoid(p["w_g"] / tg) if self.use_global_gate else np.ones(d, dtype=dt)
+        d_m = (
+            dt.type(2.0) * _sigmoid(p["w_div"])
+            if self.use_div_gate
+            else np.ones((m, d), dtype=dt)
+        )
         G = g[None, :] * d_m  # (M, d)
         G_rep = np.repeat(G, p_ch, axis=1)  # (M, D)
 
-        X_flat = X_ple.reshape(n, dim)
+        X_flat = X_enc.reshape(n, dim)
         Z_f = (G_rep[:, None, :] * X_flat[None, :, :]).reshape(m * n, dim)
 
         a1 = (Z_f @ p["U1"]).reshape(m, n, self.n_branches) + p["c1"][:, None, :]
-        a2 = (Z_f @ p["U2"]).reshape(m, n, self.n_branches) + p["c2"][:, None, :]
         p1 = _sigmoid(a1 / tc)
-        p2 = _sigmoid(a2 / tc)
+        if self.use_conjunction:
+            a2 = (Z_f @ p["U2"]).reshape(m, n, self.n_branches) + p["c2"][:, None, :]
+            p2 = _sigmoid(a2 / tc)
+            h0 = p1 * p2
+        else:
+            p2 = None
+            h0 = p1
 
-        h0 = p1 * p2
         h = h0 * p["s_m"][:, None, :]
         h_f = h.reshape(m * n, self.n_branches)
 
-        u_pos = (h_f @ p["W_pos"]).reshape(m, n, c, k) + p["b_pos"][:, None, :, :]
-        u_neg = (h_f @ p["W_neg"]).reshape(m, n, c, k) + p["b_neg"][:, None, :, :]
-
-        smax_pos, w_pos = _smax_with_weights(u_pos, tt)
-        smax_neg, w_neg = _smax_with_weights(u_neg, tt)
-        logits = smax_pos - smax_neg  # (M, N, C)
-
-        return {
+        cache: dict[str, np.ndarray] = {
             "g": g,
             "d_m": d_m,
             "X_flat": X_flat,
             "Z_f": Z_f,
             "p1": p1,
-            "p2": p2,
             "h0": h0,
             "h_f": h_f,
-            "w_pos": w_pos,
-            "w_neg": w_neg,
-            "logits": logits,
         }
+        if p2 is not None:
+            cache["p2"] = p2
+
+        if self.use_tropical:
+            u_pos = (h_f @ p["W_pos"]).reshape(m, n, c, k) + p["b_pos"][:, None, :, :]
+            u_neg = (h_f @ p["W_neg"]).reshape(m, n, c, k) + p["b_neg"][:, None, :, :]
+            smax_pos, w_pos = _smax_with_weights(u_pos, tt)
+            smax_neg, w_neg = _smax_with_weights(u_neg, tt)
+            logits = smax_pos - smax_neg
+            cache["w_pos"] = w_pos
+            cache["w_neg"] = w_neg
+        else:
+            logits = (h_f @ p["W_lin"]).reshape(m, n, c) + p["b_lin"][:, None, :]
+
+        cache["logits"] = logits
+        return cache
 
     def _backward(
         self,
-        X_ple: np.ndarray,
+        X_enc: np.ndarray,
         Y_oh: np.ndarray,
         cache: dict[str, np.ndarray],
         tau_g: float,
         tau_c: float,
     ) -> dict[str, np.ndarray]:
         p = self.params_
-        n, d, p_ch = X_ple.shape
+        n, d, p_ch = X_enc.shape
         m = self.n_members
         c = self.n_classes_
         k = self.n_tropical
@@ -222,78 +272,79 @@ class PLEDendroTropical:
         tc = dt.type(tau_c)
         wd = dt.type(self.weight_decay)
 
+        grads: dict[str, np.ndarray] = {}
         probs = _softmax(cache["logits"], axis=-1)
         dlogits = (probs - Y_oh[None, :, :]) / dt.type(m * n)
-
-        du_pos = dlogits[:, :, :, None] * cache["w_pos"]
-        du_neg = -dlogits[:, :, :, None] * cache["w_neg"]
-
-        db_pos = np.sum(du_pos, axis=1)
-        db_neg = np.sum(du_neg, axis=1)
-
-        du_pos_f = du_pos.reshape(m * n, c * k)
-        du_neg_f = du_neg.reshape(m * n, c * k)
         h_f = cache["h_f"]
 
-        dW_pos = h_f.T @ du_pos_f + wd * p["W_pos"]
-        dW_neg = h_f.T @ du_neg_f + wd * p["W_neg"]
-        dh = (du_pos_f @ p["W_pos"].T + du_neg_f @ p["W_neg"].T).reshape(m, n, r)
+        if self.use_tropical:
+            du_pos = dlogits[:, :, :, None] * cache["w_pos"]
+            du_neg = -dlogits[:, :, :, None] * cache["w_neg"]
+            grads["b_pos"] = np.sum(du_pos, axis=1)
+            grads["b_neg"] = np.sum(du_neg, axis=1)
+            du_pos_f = du_pos.reshape(m * n, c * k)
+            du_neg_f = du_neg.reshape(m * n, c * k)
+            grads["W_pos"] = h_f.T @ du_pos_f + wd * p["W_pos"]
+            grads["W_neg"] = h_f.T @ du_neg_f + wd * p["W_neg"]
+            dh = (du_pos_f @ p["W_pos"].T + du_neg_f @ p["W_neg"].T).reshape(m, n, r)
+        else:
+            grads["b_lin"] = np.sum(dlogits, axis=1)
+            dlogits_f = dlogits.reshape(m * n, c)
+            grads["W_lin"] = h_f.T @ dlogits_f + wd * p["W_lin"]
+            dh = (dlogits_f @ p["W_lin"].T).reshape(m, n, r)
 
-        ds_m = np.sum(dh * cache["h0"], axis=1)
+        grads["s_m"] = np.sum(dh * cache["h0"], axis=1)
         dh0 = dh * p["s_m"][:, None, :]
 
         p1 = cache["p1"]
-        p2 = cache["p2"]
-        da1 = dh0 * p2 * p1 * (dt.type(1.0) - p1) / tc
-        da2 = dh0 * p1 * p2 * (dt.type(1.0) - p2) / tc
-
-        dc1 = np.sum(da1, axis=1)
-        dc2 = np.sum(da2, axis=1)
-
-        da1_f = da1.reshape(m * n, r)
-        da2_f = da2.reshape(m * n, r)
         Z_f = cache["Z_f"]
-
         eps_l1 = dt.type(1e-8)
         u1 = p["U1"]
-        u2 = p["U2"]
         b_coef = dt.type(self.branch_l1 / u1.size)
-        dU1 = Z_f.T @ da1_f + wd * u1 + b_coef * (u1 / np.sqrt(u1 * u1 + eps_l1))
-        dU2 = Z_f.T @ da2_f + wd * u2 + b_coef * (u2 / np.sqrt(u2 * u2 + eps_l1))
 
-        dZ_3d = (da1_f @ u1.T + da2_f @ u2.T).reshape(m, n, dim)
-        dG_flat = np.einsum("mnd,nd->md", dZ_3d, cache["X_flat"])
-        dG = dG_flat.reshape(m, d, p_ch).sum(axis=2)
+        if self.use_conjunction:
+            p2 = cache["p2"]
+            da1 = dh0 * p2 * p1 * (dt.type(1.0) - p1) / tc
+            da2 = dh0 * p1 * p2 * (dt.type(1.0) - p2) / tc
+            grads["c1"] = np.sum(da1, axis=1)
+            grads["c2"] = np.sum(da2, axis=1)
+            da1_f = da1.reshape(m * n, r)
+            da2_f = da2.reshape(m * n, r)
+            u2 = p["U2"]
+            grads["U1"] = Z_f.T @ da1_f + wd * u1 + b_coef * (u1 / np.sqrt(u1 * u1 + eps_l1))
+            grads["U2"] = Z_f.T @ da2_f + wd * u2 + b_coef * (u2 / np.sqrt(u2 * u2 + eps_l1))
+            dZ_3d = (da1_f @ u1.T + da2_f @ u2.T).reshape(m, n, dim)
+        else:
+            da1 = dh0 * p1 * (dt.type(1.0) - p1) / tc
+            grads["c1"] = np.sum(da1, axis=1)
+            da1_f = da1.reshape(m * n, r)
+            grads["U1"] = Z_f.T @ da1_f + wd * u1 + b_coef * (u1 / np.sqrt(u1 * u1 + eps_l1))
+            dZ_3d = (da1_f @ u1.T).reshape(m, n, dim)
 
-        g = cache["g"]
-        d_m = cache["d_m"]
-        dg = np.sum(dG * d_m, axis=0) + dt.type(self.gate_l1 / d)
-        dw_g = dg * g * (dt.type(1.0) - g) / tg
+        if self.use_global_gate or self.use_div_gate:
+            dG_flat = np.einsum("mnd,nd->md", dZ_3d, cache["X_flat"])
+            dG = dG_flat.reshape(m, d, p_ch).sum(axis=2)
+            g = cache["g"]
+            d_m = cache["d_m"]
+            if self.use_global_gate:
+                dg = np.sum(dG * d_m, axis=0) + dt.type(self.gate_l1 / d)
+                grads["w_g"] = dg * g * (dt.type(1.0) - g) / tg
+            if self.use_div_gate:
+                dd_m = dG * g[None, :]
+                grads["w_div"] = dd_m * d_m * (dt.type(1.0) - dt.type(0.5) * d_m)
 
-        dd_m = dG * g[None, :]
-        dw_div = dd_m * d_m * (dt.type(1.0) - dt.type(0.5) * d_m)
-
-        return {
-            "w_g": dw_g,
-            "w_div": dw_div,
-            "U1": dU1,
-            "c1": dc1,
-            "U2": dU2,
-            "c2": dc2,
-            "s_m": ds_m,
-            "W_pos": dW_pos,
-            "b_pos": db_pos,
-            "W_neg": dW_neg,
-            "b_neg": db_neg,
-        }
+        return grads
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> "PLEDendroTropical":
         X = np.asarray(X, dtype=np.float64)
         y = np.asarray(y, dtype=np.int64)
-        self.encoder_ = QuantilePLEEncoder(n_bins=self.n_bins, dtype=self.dtype).fit(X)
-        X_ple = self.encoder_.transform(X)
+        if self.use_ple:
+            self.encoder_ = QuantilePLEEncoder(n_bins=self.n_bins, dtype=self.dtype).fit(X)
+        else:
+            self.encoder_ = StandardScalarEncoder(dtype=self.dtype).fit(X)
+        X_enc = self.encoder_.transform(X)
 
-        n, d, p_ch = X_ple.shape
+        n, d, p_ch = X_enc.shape
         self.n_features_ = d
         self.n_channels_ = p_ch
         self.n_classes_ = int(np.max(y)) + 1
@@ -320,7 +371,7 @@ class PLEDendroTropical:
             perm = rng.permutation(n)
             for start in range(0, n, self.batch_size):
                 idx = perm[start : start + self.batch_size]
-                xb = X_ple[idx]
+                xb = X_enc[idx]
                 yb = Y_oh[idx]
 
                 cache = self._forward(xb, tau_g, tau_c, tau_t)
@@ -343,8 +394,8 @@ class PLEDendroTropical:
         return self
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        X_ple = self.encoder_.transform(X)
-        cache = self._forward(X_ple, self.tau_gate_, self.tau_conj_, self.tau_trop_)
+        X_enc = self.encoder_.transform(X)
+        cache = self._forward(X_enc, self.tau_gate_, self.tau_conj_, self.tau_trop_)
         member_probs = _softmax(cache["logits"], axis=-1)
         return np.mean(member_probs, axis=0)
 
@@ -353,4 +404,6 @@ class PLEDendroTropical:
 
     def feature_gates(self) -> np.ndarray:
         """Return learned global Go/NoGo feature gate values in [0, 1]."""
+        if not self.use_global_gate:
+            return np.ones(self.n_features_, dtype=self.dtype)
         return _sigmoid(self.params_["w_g"] / self.dtype.type(self.tau_gate_))
